@@ -810,16 +810,21 @@ func generateNetworkSamples(n int) (rtt string, downlink string) {
 	return encode(rtts), encode(downlinks)
 }
 
+// The redirect URI carries the captcha session_token in its query, and every
+// failure here is a url.Error that prints the whole URI: the caller logs it
+// ("[Captcha] attempt 1/1 failed"), and the journal goes to support. So each
+// of the three returns the URI can ride on drops it and keeps the cause
+// (withoutRequestURL, as the VK Calls requests do).
 func fetchCaptchaBootstrap(ctx context.Context, redirectURI string, client tlsclient.HttpClient, profile Profile) (*captchaBootstrap, error) {
 	parsedURL, err := neturl.Parse(redirectURI)
 	if err != nil {
-		return nil, err
+		return nil, withoutRequestURL(err)
 	}
 	domain := parsedURL.Hostname()
 
 	req, err := fhttp.NewRequestWithContext(ctx, "GET", redirectURI, nil)
 	if err != nil {
-		return nil, err
+		return nil, withoutRequestURL(err)
 	}
 
 	req.Host = domain
@@ -836,7 +841,7 @@ func fetchCaptchaBootstrap(ctx context.Context, redirectURI string, client tlscl
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, withoutRequestURL(err)
 	}
 	defer func(Body io.ReadCloser) {
 		_ = Body.Close()

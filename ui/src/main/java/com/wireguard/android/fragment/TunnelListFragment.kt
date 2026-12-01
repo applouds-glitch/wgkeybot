@@ -139,6 +139,10 @@ class TunnelListFragment : BaseFragment() {
                         val resultState = tunnel.setStateAsync(Tunnel.State.UP)
                         if (resultState == Tunnel.State.UP) vm.notifyTunnelUp() else vm.notifyTunnelDown()
                     } catch (e: Exception) {
+                        if (e is CancellationException) {
+                            settleCancelledConnect(tunnel)
+                            throw e
+                        }
                         vm.notifyTunnelDown()
                         showSnackbar(ErrorMessages[e])
                     }
@@ -267,6 +271,9 @@ class TunnelListFragment : BaseFragment() {
 
     private fun toggleWgKeybot() {
         lifecycleScope.launch {
+            // Set only for a connect: a disconnect has shown Disconnected before it
+            // asked for anything, and a cancellation leaves that as it is.
+            var connecting: ObservableTunnel? = null
             try {
                 val tunnel = Application.getTunnelManager().getTunnels()
                     .firstOrNull { it.name == TunnelManager.PRIMARY_TUNNEL_NAME }
@@ -315,6 +322,7 @@ class TunnelListFragment : BaseFragment() {
                 if (newState == Tunnel.State.UP) {
                     vm.cancelledByUser = false
                     vm.notifyConnecting()
+                    connecting = tunnel
                 } else {
                     // Reset UI to Disconnected before the (possibly slow) backend teardown
                     // so the user sees the tap landed immediately and doesn't tap again.
@@ -335,6 +343,10 @@ class TunnelListFragment : BaseFragment() {
                 val resultState = tunnel.setStateAsync(newState)
                 if (resultState == Tunnel.State.UP) vm.notifyTunnelUp() else vm.notifyTunnelDown()
             } catch (e: Exception) {
+                if (e is CancellationException) {
+                    settleCancelledConnect(connecting)
+                    throw e
+                }
                 vm.notifyTunnelDown()
                 if (!vm.cancelledByUser) showSnackbar(ErrorMessages[e])
             } finally {
@@ -343,6 +355,19 @@ class TunnelListFragment : BaseFragment() {
                 }
             }
         }
+    }
+
+    /**
+     * A connect cut short because the screen went away (a theme switch recreates
+     * the activity, Back destroys it on Android 11 and older) is not a failed
+     * connect, and there is nobody to show an error to. TunnelManager settles the
+     * tunnel before the cancellation gets here: down if TURN was still starting,
+     * up and under the watchdog if only the wait for the first handshake was cut.
+     * So the tunnel's own state decides. Reporting a failure instead stopped the
+     * tracker's polling and showed Disconnected for a tunnel that was up.
+     */
+    private fun settleCancelledConnect(tunnel: ObservableTunnel?) {
+        if (tunnel?.state == Tunnel.State.UP) vm.notifyTunnelUp() else vm.notifyTunnelDown()
     }
 
     // ── refreshButtonState ─────────────────────────────────────────────────────
@@ -1028,6 +1053,12 @@ class TunnelListFragment : BaseFragment() {
             } catch (e: ApiClient.UpgradeRequiredException) {
                 showUpgradeRequired(e.downloadUrl)
             } catch (e: Exception) {
+                // lifecycleScope cancels this with the screen, and the answer comes
+                // when the request ends — up to 30 s later behind an API that does
+                // not answer — to a fragment that is no longer attached. getString
+                // throws there, out of a coroutine already cancelled, and nothing
+                // catches that: the process died, and the VPN service with it.
+                if (e is CancellationException) throw e
                 showSnackbar(getString(R.string.wgk_refresh_error_format, e.message ?: ""))
             } finally {
                 stopRefreshAnim()
@@ -1127,9 +1158,18 @@ class TunnelListFragment : BaseFragment() {
         if (reconnect && tunnel.state == Tunnel.State.UP) {
             vm.notifyConnecting()
             val manager = Application.getTunnelManager()
-            manager.setTunnelState(tunnel, Tunnel.State.DOWN)
-            manager.setTunnelState(tunnel, Tunnel.State.UP)
-            vm.notifyTunnelUp()
+            try {
+                manager.setTunnelState(tunnel, Tunnel.State.DOWN)
+                manager.setTunnelState(tunnel, Tunnel.State.UP)
+            } finally {
+                // Whatever the reconnect came to — up, a failed handshake, a screen
+                // that went away — isConnecting must not outlive it: the flag lives
+                // in the view model, and while it is set a tap on Connect is read as
+                // a stop of a tunnel that is already down. Only the flag: the
+                // tracker follows the tunnel through both state changes by itself,
+                // and a failure reason it has put on the screen stays there.
+                vm.isConnecting = false
+            }
         }
         if (showFeedback) showConfigUpdatedSnackbar()
     }
@@ -1297,6 +1337,8 @@ class TunnelListFragment : BaseFragment() {
 
     private fun saveSplitTunnelApps(proxy: ConfigProxy, newSelections: List<String>, excluded: Boolean) {
         lifecycleScope.launch {
+            // Set once the tunnel is being bounced for the new list.
+            var bounced: ObservableTunnel? = null
             try {
                 val tunnel = Application.getTunnelManager().getTunnels()
                     .firstOrNull { it.name == TunnelManager.PRIMARY_TUNNEL_NAME }
@@ -1314,7 +1356,10 @@ class TunnelListFragment : BaseFragment() {
                 // Reflect that in the UI so the polling job doesn't briefly flip to
                 // Failed (stale pollingStartedMs + handshake=0 right after reconnect).
                 val wasUp = tunnel.state == Tunnel.State.UP
-                if (wasUp) vm.notifyConnecting()
+                if (wasUp) {
+                    vm.notifyConnecting()
+                    bounced = tunnel
+                }
 
                 Application.getTunnelManager().setTunnelConfig(
                     tunnel, proxy.resolve(), tunnel.turnSettings
@@ -1323,6 +1368,10 @@ class TunnelListFragment : BaseFragment() {
                 if (wasUp) vm.notifyTunnelUp()
                 refreshButtonState()
             } catch (e: Exception) {
+                if (e is CancellationException) {
+                    settleCancelledConnect(bounced)
+                    throw e
+                }
                 vm.notifyTunnelDown()
                 showSnackbar(ErrorMessages[e])
             }

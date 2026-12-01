@@ -140,8 +140,16 @@ func wgTurnOn(interfaceName string, tunFd int32, settings string) int32 {
 		}
 	}
 
+	// Before the device sends anything: the first initiation goes out below
+	// (sendWireGuardKeepalive), and the uplink read loop may read it before
+	// this function gets any further. The watch must see its index to know
+	// the first session's packets for ours; without it every packet that came
+	// down until the first rekey asked under the watch's lock (peer_conflict.go;
+	// from the iOS port's audit, 2026-12-01).
+	setActivePeerConflict(thinned.watch)
 	err = device.Up()
 	if err != nil {
+		clearActivePeerConflict(thinned.watch)
 		logger.Errorf("Unable to bring up device: %v", err)
 		uapiFile.Close()
 		device.Close()
@@ -156,6 +164,7 @@ func wgTurnOn(interfaceName string, tunFd int32, settings string) int32 {
 		}
 	}
 	if i == math.MaxInt32 {
+		clearActivePeerConflict(thinned.watch)
 		logger.Errorf("Unable to find empty handle")
 		uapiFile.Close()
 		device.Close()
@@ -170,7 +179,6 @@ func wgTurnOn(interfaceName string, tunFd int32, settings string) int32 {
 	keepaliveSender := installWireGuardKeepaliveSender(sendWireGuardKeepalive)
 	sendWireGuardKeepalive()
 	tunnelHandles[i] = TunnelHandle{device: device, uapi: uapi, tag: tag, keepaliveSender: keepaliveSender, conflict: thinned.watch}
-	setActivePeerConflict(thinned.watch)
 	return i
 }
 

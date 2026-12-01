@@ -12,8 +12,9 @@ import com.wireguard.android.Application
  * on the TV alike: the TV footer had a row of its own for it until the TV got
  * its settings screen, and two ways in to one preference were one too many.
  *
- * The keys below must stay identical to the literals read by isStabilityMode()
- * in TurnProxyManager — the connect path keeps its own copy of them.
+ * The connect path reads the same choice through [isReserve] (TurnProxyManager):
+ * it had literals of its own for the two keys once, and nothing but a comment
+ * kept the pair in step.
  *
  * The choice is not there for every config: see [isOffered].
  */

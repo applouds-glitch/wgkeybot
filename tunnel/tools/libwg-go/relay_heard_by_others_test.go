@@ -323,6 +323,15 @@ func relayPickyPeer(t *testing.T, answers func(from *net.UDPAddr, nthOfRelay int
 // through on the other one (codex review 2026-10-22: without this it kept
 // dialing the failing relay for as long as the old session lived).
 func TestAStreamLeavesARelayItKeepsFailingOnWhileOthersHearIt(t *testing.T) {
+	// The peer tells the relays apart by the address their allocations come
+	// from, so the second relay hands them out on 127.0.0.2. Linux routes all
+	// of 127/8 to loopback; macOS has 127.0.0.1 alone until
+	// `sudo ifconfig lo0 alias 127.0.0.2` is run.
+	if pc, err := net.ListenPacket("udp4", "127.0.0.2:0"); err != nil {
+		t.Skipf("no second loopback address on this host (%v)", err)
+	} else {
+		pc.Close()
+	}
 	first, second := twoRelaySockets(t)
 	failing := startTestRelayOn(t, first, "127.0.0.1")
 	healthy := startTestRelayOn(t, second, "127.0.0.2")

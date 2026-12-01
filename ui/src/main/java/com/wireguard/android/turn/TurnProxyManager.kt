@@ -337,7 +337,7 @@ class TurnProxyManager(private val context: Context) {
                 Log.d(TAG, "Starting TURN proxy for $tunnelName with network: $network (type=$networkType, handle=$networkHandle, mtu=${networkMonitor.mtuOf(network)}, validated=${networkMonitor.validated.value})")
 
                 // Not for a config without a reserve mode (SRTP), whatever is stored.
-                val stability = isStabilityMode() && ConnectionMode.isOffered(settings.peerType)
+                val stability = ConnectionMode.isReserve(context) && ConnectionMode.isOffered(settings.peerType)
                 // Expert mode's own links, while it is on and has any, stand in
                 // for the config's on this start — for the start only, so the
                 // bot's next config refresh changes nothing here. Counted, never
@@ -354,7 +354,7 @@ class TurnProxyManager(private val context: Context) {
                 }
                 val effectivePeerType = if (stability) "proxy_v2" else settings.peerType
                 val effectiveWrapKey = if (stability) "" else settings.wrapKey
-                Log.d(TAG, "Mode: ${if (stability) "Stability (proxy_v2, 1 link, no WRAP)" else "Speed (${settings.peerType}, ${VkLinks.split(configuredVkLink).size} links, WRAP=${settings.wrapKey.isNotBlank()})"}${if (!stability && isStabilityMode()) ", reserve not offered for this peer type" else ""}")
+                Log.d(TAG, "Mode: ${if (stability) "Stability (proxy_v2, 1 link, no WRAP)" else "Speed (${settings.peerType}, ${VkLinks.split(configuredVkLink).size} links, WRAP=${settings.wrapKey.isNotBlank()})"}${if (!stability && ConnectionMode.isReserve(context)) ", reserve not offered for this peer type" else ""}")
 
                 // The config's count, then its fallback; nothing from the start
                 // before (StreamCounts).
@@ -602,10 +602,6 @@ class TurnProxyManager(private val context: Context) {
             else -> "unknown"
         }
     }
-
-    private fun isStabilityMode(): Boolean =
-        context.getSharedPreferences("turn_mode", Context.MODE_PRIVATE)
-            .getBoolean("stability_mode", false)
 
     companion object {
         private const val TAG = "WireGuard/TurnProxyManager"

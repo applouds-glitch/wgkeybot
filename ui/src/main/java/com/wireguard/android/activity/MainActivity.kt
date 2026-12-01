@@ -228,6 +228,9 @@ class MainActivity : BaseActivity(), FragmentManager.OnBackStackChangedListener 
                 val listFragment = supportFragmentManager.fragments
                     .filterIsInstance<TunnelListFragment>()
                     .firstOrNull() ?: throw IllegalStateException()
+                // After the link has proved valid, so a bad one gets its error and
+                // no question; before anything is stored.
+                if (!confirmConfigReplacement()) return@launch
                 listFragment.applyConnection(prepared)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e

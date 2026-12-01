@@ -305,6 +305,9 @@ func StartTunnelGroups(ctx context.Context, lc net.PacketConn, cfg TunnelGroupsC
 			}
 
 			now := time.Now()
+			// Our handshake messages name the indices the server seals for
+			// (peer_conflict.go), whether or not a stream takes them.
+			peerConflictNoteUplink(b[:nRead], now)
 			for _, line := range stale.observe(allStreams, now) {
 				turnLog("%s", line)
 			}

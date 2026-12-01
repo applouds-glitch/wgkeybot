@@ -306,6 +306,8 @@
     <string name="excluded_applications">Раздельное туннелирование</string>
     <string name="turn_start_failed">Не удалось установить соединение через TURN</string>
     <string name="turn_vk_unreachable">VK не отвечает через эту сеть, подключиться не получится. Проверьте, есть ли интернет (мобильные данные, баланс), или попробуйте Wi-Fi.</string>
+    <string name="turn_call_requires_auth">Звонок требует входа в VK</string>
+    <string name="turn_call_unavailable">Звонок завершён или ссылка недействительна</string>
     <string name="vpn_alert_channel_name">Уведомления VPN</string>
     <string name="tunnel_connection_lost_title">VPN отключён</string>
     <string name="tunnel_connection_lost_text">Соединение потеряно, восстановить не удалось.</string>
@@ -407,6 +409,9 @@
     <string name="wgk_auth_error_format">Ошибка авторизации: %s</string>
     <string name="wgk_no_access_token">Нет токена доступа. Переоткройте ссылку из бота.</string>
     <string name="wgk_deeplink_missing_token">В ссылке нет токена. Нажмите «Открыть в WGKey» в боте ещё раз.</string>
+    <string name="wgk_replace_config_title">Заменить текущий конфиг?</string>
+    <string name="wgk_replace_config_message">По этой ссылке пришёл новый конфиг. Он заменит тот, что уже есть в приложении, и работающее подключение перейдёт на него. Соглашайтесь, только если ссылку прислал бот @wg_key_bot.</string>
+    <string name="wgk_replace_config_confirm">Заменить</string>
     <string name="wgk_expired_title">Подписка истекла</string>
     <string name="wgk_expired_subtitle">Обратитесь в бот для продления подписки</string>
     <string name="wgk_headline_disconnected">Нажмите для подключения</string>

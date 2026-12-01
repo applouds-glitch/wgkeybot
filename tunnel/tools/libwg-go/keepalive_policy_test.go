@@ -378,7 +378,10 @@ func TestALateRepeatWakeServesTheGridPointItMissed(t *testing.T) {
 	if testing.Short() {
 		t.Skip("waits one keepalive interval")
 	}
-	defer func(d time.Duration) { keepaliveEchoRetry = d }(keepaliveEchoRetry)
+	// Restored in a Cleanup registered ahead of keepaliveLoop's, so after the
+	// loop has stopped reading it (a defer would run before the loop's stop).
+	prevRetry := keepaliveEchoRetry
+	t.Cleanup(func() { keepaliveEchoRetry = prevRetry })
 	keepaliveEchoRetry = 100 * time.Millisecond
 	var waits atomic.Int32
 	prev := keepaliveWait

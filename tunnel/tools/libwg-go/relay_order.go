@@ -149,6 +149,9 @@ func observeDownlink(pkt []byte, relay string, attempt *networkAttempt) {
 		return
 	}
 	now := time.Now()
+	// Sealed under an index this device never assigned: another device on the
+	// config (peer_conflict.go). Outside the books' lock — it takes its own.
+	peerConflictNoteReceiver(receiver, now)
 	downlinkMu.Lock()
 	// Under the lock the loss judge lets a moved window's tail go under
 	// (dropTail): read after it, the attempt's stale is set, as it was before

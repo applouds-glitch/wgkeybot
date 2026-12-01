@@ -567,6 +567,9 @@
     <string name="wgk_config_updated">Config updated</string>
     <string name="wgk_config_up_to_date">Config is up to date</string>
     <string name="wgk_deeplink_missing_token">The link contains no token. Tap “Open in WGKey” in the bot again.</string>
+    <string name="wgk_replace_config_title">Replace the current config?</string>
+    <string name="wgk_replace_config_message">This link carries a new config. It will replace the one already in the app, and a running connection will move to it. Agree only if the link came from the @wg_key_bot bot.</string>
+    <string name="wgk_replace_config_confirm">Replace</string>
     <string name="wgk_server_bad_config">Server returned an invalid config</string>
     <string name="wgk_auth_error_format">Authorization error: %s</string>
 
