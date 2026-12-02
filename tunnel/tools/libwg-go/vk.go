@@ -314,7 +314,12 @@ func fetchVkCreds(ctx context.Context, link string) (string, string, []string, i
 	defer client.CloseIdleConnections()
 
 	turnLog("[VK Auth] Session identity: Chrome/%d (ClientHello + UA)", chromeMajor)
+	return fetchVkCredsVia(ctx, link, client, profile)
+}
 
+// fetchVkCredsVia is fetchVkCreds on a client it is given: the order of the
+// paths, which a test drives with a scripted client.
+func fetchVkCredsVia(ctx context.Context, link string, client tlsclient.HttpClient, profile Profile) (string, string, []string, int, error) {
 	// Primary path: VK Calls anonymous flow — no captcha. The legacy captcha
 	// chain below stays as insurance for when this flow breaks (VK changes the
 	// messages.* endpoints, or a captcha gate appears even here).
@@ -334,6 +339,26 @@ func fetchVkCreds(ctx context.Context, link string) (string, string, []string, i
 		// resolve a call that no longer exists — surface as terminal instead.
 		turnLog("[VK Auth] VK Calls: call unavailable (%v) — not falling back to legacy", vkErr)
 		return "", "", nil, 0, vkErr
+	} else if errors.Is(vkErr, errCallRequiresAuth) {
+		// Anonymous joins refused (960, every call since 2026-12-02). The legacy
+		// chain answers the same with 9005 after ~7 s of tokens and a pause, so
+		// it is not asked: the signed-in VK account is, if the user has one.
+		cookie := vkAccountCookieHeader()
+		if cookie == "" {
+			turnLog("[VK Auth] VK Calls: anonymous joins refused (%v), no VK account signed in", vkErr)
+			return "", "", nil, 0, vkErr
+		}
+		turnLog("[VK Auth] VK Calls: anonymous joins refused — joining as the signed-in VK account")
+		user, pass, addr, lifetime, err := getVKCredsViaAccount(ctx, link, cookie, client, profile)
+		if err != nil {
+			if ctx.Err() != nil {
+				return "", "", nil, 0, ctx.Err()
+			}
+			turnLog("[VK Auth] VK account: %v", err)
+			return "", "", nil, 0, err
+		}
+		turnLog("[VK Auth] Success via the signed-in VK account")
+		return user, pass, addr, lifetime, nil
 	} else if isVKCallsOwnNetwork(vkErr) && !vkLegacyHostResolves(ctx) {
 		// The legacy chain would go out over the same dead network; see
 		// errVKCallsOwnNetwork. The caller retries the whole fetch later.

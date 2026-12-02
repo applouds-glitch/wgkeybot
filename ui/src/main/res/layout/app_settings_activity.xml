@@ -356,6 +356,22 @@
                             android:layout_height="wrap_content" />
                     </com.google.android.material.card.MaterialCardView>
 
+                    <!-- The VK account TURN credentials come from while VK keeps
+                         anonymous joins to calls closed (since 2026-12-02, see
+                         VkAccount). With the connection settings: it is how the
+                         app gets onto VK's relays at all. -->
+                    <com.google.android.material.card.MaterialCardView
+                        style="@style/Widget.WGKeyBot.InstrumentCard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp">
+                        <include
+                            android:id="@+id/wgk_vk_account_row"
+                            layout="@layout/view_wgk_settings_row"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content" />
+                    </com.google.android.material.card.MaterialCardView>
+
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"

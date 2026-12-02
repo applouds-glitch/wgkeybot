@@ -20,11 +20,13 @@ import androidx.databinding.Observable
 import androidx.databinding.Observable.OnPropertyChangedCallback
 import com.wireguard.android.activity.MainActivity
 import com.wireguard.android.activity.TunnelToggleActivity
+import com.wireguard.android.activity.VkLoginActivity
 import com.wireguard.android.backend.GoBackend
 import com.wireguard.android.backend.Tunnel
 import com.wireguard.android.Application.Companion.getTunnelStateTracker
 import com.wireguard.android.fragment.TunnelState
 import com.wireguard.android.model.ObservableTunnel
+import com.wireguard.android.turn.VkAccount
 import com.wireguard.android.util.ErrorMessages
 import com.wireguard.android.util.applicationScope
 import com.wireguard.android.widget.SlashDrawable
@@ -82,6 +84,16 @@ class QuickTileService : TileService() {
                     // for an overlay permission instead of showing the consent dialog. The
                     // symptom was a tile that did nothing for anyone who had used another
                     // VPN in between, leaving the app itself as the only way to connect.
+                    // VK refused the last connect for want of an account: the sign-in
+                    // first, and the tunnel comes up from there. Before the consent
+                    // check, which would only lead to the same refusal.
+                    if (VkAccount.getInstance(this@QuickTileService).shouldSignInFirst() &&
+                        Application.getTunnelManager().resolveToggle(tunnel) == Tunnel.State.UP
+                    ) {
+                        Log.d(TAG, "VK wants an account, so opening the sign-in")
+                        launchAndCollapse(VkLoginActivity.intent(this@QuickTileService, connectAfter = true))
+                        return@launch
+                    }
                     if (needsVpnConsent()) {
                         Log.d(TAG, "VPN consent missing, so handing off to TunnelToggleActivity")
                         launchAndCollapse(Intent(this@QuickTileService, TunnelToggleActivity::class.java))
@@ -111,7 +123,12 @@ class QuickTileService : TileService() {
                                 tracker.signalUserDisconnect()
                                 val message = getString(R.string.toggle_error, ErrorMessages[e])
                                 Log.e(TAG, message, e)
-                                Toast.makeText(this@QuickTileService, message, Toast.LENGTH_LONG).show()
+                                // VK wants an account: the sign-in, if the panel is still
+                                // open to launch it from, and a notification that opens it.
+                                val signIn = VkLoginActivity.offerAfterFailure(this@QuickTileService, e) {
+                                    launchAndCollapse(it)
+                                }
+                                if (!signIn) Toast.makeText(this@QuickTileService, message, Toast.LENGTH_LONG).show()
                             }
                         }
                     }

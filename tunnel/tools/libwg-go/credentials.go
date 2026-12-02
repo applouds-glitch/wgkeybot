@@ -163,7 +163,7 @@ func invalidateAllCaches() {
 	credentialsStore.caches = make(map[int]*StreamCredentialsCache)
 	credentialsStore.mu.Unlock()
 
-	mode, mirror := turnCredsOnDisk.snapshot()
+	mode, account, mirror := turnCredsOnDisk.snapshot()
 	var users []string
 	for _, c := range mirror {
 		users = append(users, c.Username)
@@ -171,7 +171,7 @@ func invalidateAllCaches() {
 	if path := turnCredsPath(); path != "" {
 		// Before the clear below rewrites it. Unreadable, it holds nothing
 		// the next start could take either.
-		if onDisk, err := readTurnCreds(path, mode, time.Now()); err == nil {
+		if onDisk, err := readTurnCreds(path, mode, account, time.Now()); err == nil {
 			for _, c := range onDisk {
 				users = append(users, c.Username)
 			}

@@ -45,7 +45,15 @@ import (
 // MERGE. What this process already knows wins over the file: an entry is taken
 // only into a slot that cannot serve its link now (empty, expired, or holding
 // another link's credential), and only if the entry can — fetched for that link
-// and not expired. Expired entries are left out both ways. The username's own
+// and not expired. Expired entries are left out both ways.
+//
+// SIGN-IN. A credential serves only the VK sign-in it was fetched under
+// (vkAccountKey; "" for an anonymous one): the file names the sign-in, and a
+// file of another is not read back; a start whose sign-in is not the one of
+// the start before it in this process drops the slots first (loadTurnCreds).
+// Written 2026-12-02, the day VK closed anonymous joins to calls and the app
+// began to sign in to VK (vk_account.go), so that a sign-out, or a sign-in as
+// another account, is not undone by a credential of the session before. The username's own
 // expiry stamp caps the expiry read back, so a wall clock that was ahead at the
 // write cannot stretch a credential past what VK gave it.
 //
@@ -79,14 +87,17 @@ import (
 // one VK round trip per group and nothing else, and the next fetch writes it
 // over.
 
+// Version 2 names the VK sign-in (Account). A file of version 1 names none, and
+// may hold a credential an account signed in on 2026-12-02 fetched.
 const (
 	turnCredsFileName    = "turn_creds.json"
-	turnCredsFileVersion = 1
+	turnCredsFileVersion = 2
 )
 
 type turnCredsFile struct {
 	Version int                 `json:"v"`
-	Mode    string              `json:"mode"` // the credential mode of the start that wrote it
+	Mode    string              `json:"mode"`              // the credential mode of the start that wrote it
+	Account string              `json:"account,omitempty"` // vkAccountKey of the sign-in the slots were fetched under
 	Slots   []turnCredsFileSlot `json:"slots"`
 }
 
@@ -102,15 +113,17 @@ type turnCredsFileSlot struct {
 
 // turnCredsMirror is the persisted view of the credential slots: what each
 // slot holds, kept in step by the functions of credentials.go that change a
-// slot (noteSlotCreds, under that slot's lock), and the credential mode, which
-// every proxy start names before any fetch can run (loadTurnCreds from
-// wgTurnProxyStart; a file written with no mode is not read back). The file is
-// written from here, so the writer never takes a slot's lock — getCredsCached
-// holds its own across the write.
+// slot (noteSlotCreds, under that slot's lock), and the credential mode and VK
+// sign-in, which every proxy start names before any fetch can run
+// (loadTurnCreds from wgTurnProxyStart; a file written with no mode is not read
+// back). The file is written from here, so the writer never takes a slot's
+// lock — getCredsCached holds its own across the write.
 type turnCredsMirror struct {
-	mu    sync.Mutex
-	mode  string
-	slots map[int]TurnCredentials
+	mu      sync.Mutex
+	mode    string
+	account string // vkAccountKey of the start that named it
+	started bool   // a start has named mode and account in this process
+	slots   map[int]TurnCredentials
 }
 
 var turnCredsOnDisk = turnCredsMirror{slots: map[int]TurnCredentials{}}
@@ -135,14 +148,14 @@ func clearSlotCreds() {
 	turnCredsOnDisk.mu.Unlock()
 }
 
-func (m *turnCredsMirror) snapshot() (string, map[int]TurnCredentials) {
+func (m *turnCredsMirror) snapshot() (mode, account string, slots map[int]TurnCredentials) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	slots := make(map[int]TurnCredentials, len(m.slots))
+	slots = make(map[int]TurnCredentials, len(m.slots))
 	for k, v := range m.slots {
 		slots[k] = v
 	}
-	return m.mode, slots
+	return m.mode, m.account, slots
 }
 
 func turnCredsPath() string {
@@ -161,8 +174,8 @@ func saveTurnCreds(now time.Time) {
 	}
 	turnCredsSaving.Lock()
 	defer turnCredsSaving.Unlock()
-	mode, slots := turnCredsOnDisk.snapshot()
-	data, err := encodeTurnCreds(mode, slots, now)
+	mode, account, slots := turnCredsOnDisk.snapshot()
+	data, err := encodeTurnCreds(mode, account, slots, now)
 	if err == nil {
 		err = replaceFile(path, data)
 	}
@@ -173,18 +186,35 @@ func saveTurnCreds(now time.Time) {
 
 // loadTurnCreds takes in the credentials an earlier process left, at each proxy
 // start, into the slots of links — group i's link is links[i] — that cannot
-// serve their link themselves. mode is the start's credential mode; extraRelays
-// the relays the config adds to every link's own (relay_extra.go), which the
-// earlier process dialed as well.
-func loadTurnCreds(links []string, mode string, extraRelays []string, now time.Time) {
+// serve their link themselves. mode is the start's credential mode; account the
+// VK sign-in it fetches under (vkAccountKey); extraRelays the relays the config
+// adds to every link's own (relay_extra.go), which the earlier process dialed
+// as well.
+//
+// A start under another sign-in than the start before it in this process drops
+// every slot first (invalidateAllCaches): the slots hold what the sign-in
+// before fetched, and the file, written under it, is not read back under this
+// one. Not on the first start of a process, whose slots are empty and whose
+// mirror names no sign-in yet: the clear would write an empty file over the
+// one this start is about to read.
+func loadTurnCreds(links []string, mode, account string, extraRelays []string, now time.Time) {
+	turnCredsOnDisk.mu.Lock()
+	prev, started := turnCredsOnDisk.account, turnCredsOnDisk.started
+	turnCredsOnDisk.mu.Unlock()
+	if started && prev != account {
+		turnLog("[Auth] VK %s since the last start: credentials fetched before it dropped", accountChange(prev, account))
+		invalidateAllCaches()
+	}
 	turnCredsOnDisk.mu.Lock()
 	turnCredsOnDisk.mode = mode
+	turnCredsOnDisk.account = account
+	turnCredsOnDisk.started = true
 	turnCredsOnDisk.mu.Unlock()
 
 	var disk map[int]TurnCredentials
 	if path := turnCredsPath(); path != "" {
 		var err error
-		if disk, err = readTurnCreds(path, mode, now); err != nil {
+		if disk, err = readTurnCreds(path, mode, account, now); err != nil {
 			turnLog("[Auth] creds of earlier processes ignored: %v", err)
 		}
 	}
@@ -220,6 +250,19 @@ func loadTurnCreds(links []string, mode string, extraRelays []string, now time.T
 		noteCredsFromEarlierProcess(entry.Username, relays, now)
 		turnLog("[Auth] Group %d: creds %s loaded from disk, %v left, %d relay(s) crowded for %v",
 			slot, credsTag(entry.Username), entry.ExpiresAt.Sub(now).Round(time.Second), len(relays), orphanedAllocationLifetime)
+	}
+}
+
+// accountChange says, for the log, how the VK sign-in went from prev to next
+// (vkAccountKey values, never printed: they are digests of the session).
+func accountChange(prev, next string) string {
+	switch {
+	case prev == "":
+		return "sign-in"
+	case next == "":
+		return "sign-out"
+	default:
+		return "sign-in as another session"
 	}
 }
 
@@ -259,7 +302,7 @@ func linkDigest(link string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-func readTurnCreds(path, mode string, now time.Time) (map[int]TurnCredentials, error) {
+func readTurnCreds(path, mode, account string, now time.Time) (map[int]TurnCredentials, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -267,14 +310,14 @@ func readTurnCreds(path, mode string, now time.Time) (map[int]TurnCredentials, e
 	if err != nil {
 		return nil, err
 	}
-	return decodeTurnCreds(raw, mode, now)
+	return decodeTurnCreds(raw, mode, account, now)
 }
 
 // decodeTurnCreds reads the file's entries that can still serve at now, by
 // slot, with Link the digest the file holds. A file of another version, or of
-// another credential mode with entries in it, is nothing; a bad entry costs
-// only itself; of two entries for one slot the first is kept.
-func decodeTurnCreds(raw []byte, mode string, now time.Time) (map[int]TurnCredentials, error) {
+// another credential mode or VK sign-in with entries in it, is nothing; a bad
+// entry costs only itself; of two entries for one slot the first is kept.
+func decodeTurnCreds(raw []byte, mode, account string, now time.Time) (map[int]TurnCredentials, error) {
 	var f turnCredsFile
 	if err := json.Unmarshal(raw, &f); err != nil {
 		return nil, fmt.Errorf("%s: %w", turnCredsFileName, err)
@@ -284,6 +327,9 @@ func decodeTurnCreds(raw []byte, mode string, now time.Time) (map[int]TurnCreden
 	}
 	if f.Mode != mode && len(f.Slots) > 0 {
 		return nil, fmt.Errorf("%s: credentials of mode %q, not %q", turnCredsFileName, f.Mode, mode)
+	}
+	if f.Account != account && len(f.Slots) > 0 {
+		return nil, fmt.Errorf("%s: credentials of %s", turnCredsFileName, otherSignIn(f.Account, account))
 	}
 	slots := make(map[int]TurnCredentials, len(f.Slots))
 	for _, e := range f.Slots {
@@ -349,10 +395,23 @@ func storedSlotCreds(e turnCredsFileSlot, now time.Time) (TurnCredentials, bool)
 	}, true
 }
 
+// otherSignIn names, for the log, the sign-in a file's credentials were fetched
+// under (file) when the start's is another (start).
+func otherSignIn(file, start string) string {
+	switch {
+	case file == "":
+		return "no VK sign-in, the start has one"
+	case start == "":
+		return "a VK sign-in, the start has none"
+	default:
+		return "another VK sign-in"
+	}
+}
+
 // encodeTurnCreds writes the slots that hold a credential not expired at now,
 // each link as its digest.
-func encodeTurnCreds(mode string, slots map[int]TurnCredentials, now time.Time) ([]byte, error) {
-	f := turnCredsFile{Version: turnCredsFileVersion, Mode: mode, Slots: []turnCredsFileSlot{}}
+func encodeTurnCreds(mode, account string, slots map[int]TurnCredentials, now time.Time) ([]byte, error) {
+	f := turnCredsFile{Version: turnCredsFileVersion, Mode: mode, Account: account, Slots: []turnCredsFileSlot{}}
 	for slot, c := range slots {
 		if c.Username == "" || !now.Before(c.ExpiresAt) {
 			continue

@@ -402,6 +402,11 @@ class TurnProxyManager(private val context: Context) {
                     // off (always-on VPN, a reconnect at night) counts its first
                     // keepalive on the right grid.
                     pushEconomy()
+                    // The VK session for when VK refuses anonymous joins (VkAccount);
+                    // set every start, so a sign-in or sign-out applies at the next.
+                    val vkAccount = VkAccount.getInstance(context)
+                    val vkCookie = vkAccount.cookieHeader().orEmpty()
+                    TurnBackend.wgSetVkAccount(vkCookie)
                     ret = TurnBackend.wgTurnProxyStart(
                         peer, effectiveVkLink, settings.mode, streams,
                         if (settings.useUdp) 1 else 0,
@@ -415,7 +420,30 @@ class TurnProxyManager(private val context: Context) {
                         extraRelays
                     )
 
+                    if (ret == START_VK_ACCOUNT_BANNED) {
+                        // VK says the account itself is deleted, blocked or frozen:
+                        // the same sign-in will not do, another account might.
+                        vkAccount.signOut()
+                        vkAccount.setRequired(true)
+                        val msg = context.getString(R.string.turn_vk_account_banned)
+                        Log.e(TAG, "TURN: $msg")
+                        appendLogLine(tunnelName, msg)
+                        throw TurnStartFatal(START_CALL_REQUIRES_AUTH, msg, accountRejected = true, accountBanned = true)
+                    }
+
+                    if (ret == START_VK_ACCOUNT_REJECTED) {
+                        // VK no longer takes the saved session: forget it, and the
+                        // connect screen asks for a new sign-in as for none at all.
+                        vkAccount.signOut()
+                        vkAccount.setRequired(true)
+                        val msg = context.getString(R.string.turn_vk_login_rejected)
+                        Log.e(TAG, "TURN: $msg")
+                        appendLogLine(tunnelName, msg)
+                        throw TurnStartFatal(START_CALL_REQUIRES_AUTH, msg, accountRejected = true)
+                    }
+
                     if (ret == START_CALL_REQUIRES_AUTH) {
+                        vkAccount.setRequired(true)
                         val msg = context.getString(R.string.turn_call_requires_auth)
                         Log.e(TAG, "TURN: $msg")
                         appendLogLine(tunnelName, msg)
@@ -467,6 +495,8 @@ class TurnProxyManager(private val context: Context) {
                             return@withContext false
                         }
                         instance.running = true
+                        // Through without an account: VK takes anonymous joins again.
+                        if (vkCookie.isEmpty()) vkAccount.setRequired(false)
                         val streamInfo = if (attempt > 0) " (via fallback $streamsToTry streams)" else ""
                         val msg = "TURN started for tunnel \"$tunnelName\" listening on $listenAddr$streamInfo"
                         Log.d(TAG, msg)
@@ -623,6 +653,16 @@ class TurnProxyManager(private val context: Context) {
          * stream count can do better.
          */
         const val START_VK_UNREACHABLE = -5
+
+        /**
+         * wgTurnProxyStart: VK no longer accepts the signed-in VK session
+         * ([VkAccount], start_outcome.go). Surfaced as [START_CALL_REQUIRES_AUTH]
+         * once the session is forgotten.
+         */
+        const val START_VK_ACCOUNT_REJECTED = -6
+
+        /** wgTurnProxyStart: VK says the signed-in account is deleted or banned (start_outcome.go). */
+        const val START_VK_ACCOUNT_BANNED = -7
     }
 }
 
@@ -630,7 +670,14 @@ class TurnProxyManager(private val context: Context) {
  * A TURN start refused with a code no retry can fix — [TurnProxyManager.START_CALL_REQUIRES_AUTH]
  * or [TurnProxyManager.START_CALL_UNAVAILABLE]. The message is the user-facing text.
  */
-class TurnStartFatal(val code: Int, message: String) : Exception(message)
+class TurnStartFatal(
+    val code: Int,
+    message: String,
+    /** VK no longer takes the saved VK sign-in ([VkAccount] has forgotten it). */
+    val accountRejected: Boolean = false,
+    /** VK says that account is deleted or banned: another account is what to ask for. */
+    val accountBanned: Boolean = false,
+) : Exception(message)
 
 /**
  * A TURN start that got no credentials because VK never answered over the

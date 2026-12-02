@@ -1877,8 +1877,9 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 
 	// The credentials an earlier process fetched for these links, for the slots
 	// that have none of their own: the process dies between sessions on some
-	// devices, the credential lives for hours (turn_creds_store.go).
-	loadTurnCreds(links, mode, extraRelays, time.Now())
+	// devices, the credential lives for hours (turn_creds_store.go). Only those
+	// of the VK sign-in the app named for this start (wgSetVkAccount).
+	loadTurnCreds(links, mode, vkAccountKey(vkAccountCookieHeader()), extraRelays, time.Now())
 
 	// Peer and WRAP are said once here rather than on every stream session:
 	// they cannot change until the next start.
@@ -1920,6 +1921,8 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	prefetchNetwork := currentNetworkStamp() // prefetchOutcomeCode: whose failures they were
 	var prefetchWg sync.WaitGroup
 	var callRequiresAuth int32 // set to 1 if any group gets error_code 9005
+	var accountRejected int32  // set to 1 if VK refused the signed-in account (vk_account.go)
+	var accountBanned int32    // set to 1 if VK says that account is deleted or banned
 	var prefetchOk int32       // set to 1 if any group succeeds
 	var prefetchLockout int32  // set to 1 if any group hits the global lockout
 	var callUnavailable int32  // set to 1 if any group's call is dead/deleted/invalid link
@@ -1931,7 +1934,13 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 			_, _, _, prefetchErr := fetchCreds(ctx, link, groupID)
 			if prefetchErr != nil {
 				if ctx.Err() == nil {
-					if strings.Contains(prefetchErr.Error(), "CALL_REQUIRES_AUTH") {
+					if errors.Is(prefetchErr, errVKAccountBanned) {
+						atomic.StoreInt32(&accountBanned, 1)
+						turnErrorLog("[PROXY] Pre-fetch group %d: VK says the signed-in account is deleted or banned — aborting", groupID)
+					} else if errors.Is(prefetchErr, errVKAccountRejected) {
+						atomic.StoreInt32(&accountRejected, 1)
+						turnErrorLog("[PROXY] Pre-fetch group %d: VK no longer accepts the signed-in account — aborting", groupID)
+					} else if strings.Contains(prefetchErr.Error(), "CALL_REQUIRES_AUTH") {
 						atomic.StoreInt32(&callRequiresAuth, 1)
 						turnErrorLog("[PROXY] Pre-fetch group %d: CALL_REQUIRES_AUTH — aborting", groupID)
 					} else if strings.Contains(prefetchErr.Error(), "CALL_UNAVAILABLE") {
@@ -1954,6 +1963,14 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 		}(i, lk)
 	}
 	prefetchWg.Wait()
+	if atomic.LoadInt32(&accountBanned) == 1 {
+		cancel()
+		return startVKAccountBanned
+	}
+	if atomic.LoadInt32(&accountRejected) == 1 {
+		cancel()
+		return startVKAccountRejected
+	}
 	if atomic.LoadInt32(&callRequiresAuth) == 1 {
 		cancel()
 		return -2

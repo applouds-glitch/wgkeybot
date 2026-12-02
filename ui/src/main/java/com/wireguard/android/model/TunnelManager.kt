@@ -41,6 +41,7 @@ import com.wireguard.android.turn.TurnConfigProcessor
 import com.wireguard.android.turn.TurnProxyManager
 import com.wireguard.android.turn.TurnSettings
 import com.wireguard.android.turn.TurnSettingsStore
+import com.wireguard.android.turn.VkAccount
 import com.wireguard.android.util.ErrorMessages
 import com.wireguard.android.util.ScreenStateMonitor
 import com.wireguard.android.util.UserKnobs
@@ -1007,6 +1008,12 @@ class TunnelManager(
      */
     fun onTurnFatal(reason: String) {
         Log.e(TAG, "TURN reported terminal failure: $reason")
+        // VK stopped taking the saved sign-in mid-session: forget it, so the next
+        // connect asks for a new one (TunnelListFragment.showConnectError).
+        if (reason.contains(VkAccount.REJECTED_MARKER)) VkAccount.getInstance(context).signOut()
+        // And the tile's or the widget's next tap opens the sign-in first.
+        if (TunnelFailure.fromTurnReason(reason) == TunnelFailure.CallRequiresAuth)
+            VkAccount.getInstance(context).setRequired(true)
         val activeName = getTurnProxyManager().activeTunnel
         if (activeName != null)
             getTurnProxyManager().appendLogLine(activeName, "TURN terminal failure ($reason) — disconnecting")

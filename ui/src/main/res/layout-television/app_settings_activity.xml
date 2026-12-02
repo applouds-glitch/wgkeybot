@@ -120,6 +120,15 @@
                     android:layout_height="@dimen/wgk_tv_section_view_height"
                     android:layout_marginBottom="@dimen/wgk_tv_section_view_overlap" />
 
+                <!-- The VK account TURN credentials come from while VK keeps
+                     anonymous joins to calls closed (since 2026-12-02). -->
+                <include
+                    android:id="@+id/wgk_tv_section_vk_account"
+                    layout="@layout/view_wgk_tv_section_row"
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/wgk_tv_section_view_height"
+                    android:layout_marginBottom="@dimen/wgk_tv_section_view_overlap" />
+
                 <include
                     android:id="@+id/wgk_tv_section_config"
                     layout="@layout/view_wgk_tv_section_row"
@@ -240,6 +249,33 @@
                     <TextView
                         style="@style/Widget.WGKeyBot.Tv.PaneNote"
                         android:text="@string/wgk_tv_pane_transport_note" />
+                </LinearLayout>
+
+                <!-- VK account: sign in on VK's page, or out. -->
+                <LinearLayout
+                    android:id="@+id/wgk_tv_pane_vk_account"
+                    style="@style/Widget.WGKeyBot.Tv.Pane">
+
+                    <TextView
+                        style="@style/Widget.WGKeyBot.Tv.PaneTitle"
+                        android:text="@string/wgk_vk_account_label" />
+
+                    <TextView
+                        style="@style/Widget.WGKeyBot.Tv.PaneHelp"
+                        android:text="@string/wgk_tv_pane_vk_account_help" />
+
+                    <include
+                        android:id="@+id/wgk_vk_account_row"
+                        layout="@layout/view_wgk_settings_row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/wgk_tv_pane_block_gap_halo" />
+
+                    <Space style="@style/Widget.WGKeyBot.Tv.PaneSpace" />
+
+                    <TextView
+                        style="@style/Widget.WGKeyBot.Tv.PaneNote"
+                        android:text="@string/wgk_tv_pane_vk_account_note" />
                 </LinearLayout>
 
                 <!-- Configuration: auto-refresh, and a refresh made now, which runs on the main screen. -->

@@ -48,6 +48,8 @@ func forgetTurnCreds() {
 	clearSlotCreds()
 	turnCredsOnDisk.mu.Lock()
 	turnCredsOnDisk.mode = ""
+	turnCredsOnDisk.account = ""
+	turnCredsOnDisk.started = false
 	turnCredsOnDisk.mu.Unlock()
 	// And the identities it has dropped: that lives in its memory.
 	droppedCreds.Lock()
@@ -59,7 +61,7 @@ func forgetTurnCreds() {
 // is read — and the credential mode named — before any fetch, so a fetch
 // without a start before it would write a file of no mode.
 func startTurnCreds(links []string, now time.Time) {
-	loadTurnCreds(links, credsMode, nil, now)
+	loadTurnCreds(links, credsMode, "", nil, now)
 }
 
 // restartTurnCreds is the process dying and the next one starting a proxy for
@@ -152,7 +154,7 @@ func TestTurnCredsSurviveARestart(t *testing.T) {
 	// The extra relays of the config dialed by the earlier process are crowded too.
 	forgetTurnCreds()
 	resetAllocationBook(t)
-	loadTurnCreds(links, credsMode, []string{"10.9.8.7"}, at)
+	loadTurnCreds(links, credsMode, "", []string{"10.9.8.7"}, at)
 	if ghosts(userA, "10.9.8.7:3478", at) < orphanSteerAt {
 		t.Fatal("an extra relay was not crowded after the restart")
 	}
@@ -209,7 +211,7 @@ func TestTurnCredsForAnotherLinkAreNotLoaded(t *testing.T) {
 	}
 
 	forgetTurnCreds()
-	loadTurnCreds([]string{credsLinkA, credsLinkB}, "other_mode", nil, at)
+	loadTurnCreds([]string{credsLinkA, credsLinkB}, "other_mode", "", nil, at)
 	if got, _, _ := fetchGroup(t, 1, credsLinkB, vkCreds("fresh3")); got != "fresh3" {
 		t.Fatalf("a credential of another mode was read back: %s", got)
 	}
@@ -295,11 +297,11 @@ func TestTurnCredsIgnoresACorruptFile(t *testing.T) {
 	for name, content := range map[string]string{
 		"empty":          "",
 		"garbage":        "\x00\x01not json",
-		"truncated":      `{"v":1,"mode":"vk_link","slots":[{"slot":0,"link":"abc","user":"u","pass":"p","relays":["1.2.3.4:3478"],"fetched_ms":`,
+		"truncated":      `{"v":2,"mode":"vk_link","slots":[{"slot":0,"link":"abc","user":"u","pass":"p","relays":["1.2.3.4:3478"],"fetched_ms":`,
 		"an array":       `[]`,
 		"null":           `null`,
-		"slots not list": `{"v":1,"mode":"vk_link","slots":{"slot":0}}`,
-		"other version":  `{"v":2,"mode":"vk_link","slots":[]}`,
+		"slots not list": `{"v":2,"mode":"vk_link","slots":{"slot":0}}`,
+		"other version":  `{"v":1,"mode":"vk_link","slots":[]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := withTurnCredsFile(t)
@@ -365,7 +367,7 @@ func TestTurnCredsSkipsBadEntries(t *testing.T) {
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	slots, err := decodeTurnCreds(raw, credsMode, now)
+	slots, err := decodeTurnCreds(raw, credsMode, "", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -470,5 +472,85 @@ func TestTurnCredsFileHoldsNoLink(t *testing.T) {
 	f := readTurnCredsFile(t, path)
 	if f.Mode != credsMode || len(f.Slots) != 1 || f.Slots[0].User != user || f.Slots[0].Pass != "pass-"+user {
 		t.Fatalf("file holds %+v", f)
+	}
+}
+
+// A credential serves only the VK sign-in that fetched it (vkAccountKey), in
+// this process and the next: after a sign-out, or a sign-in as another session,
+// the start goes to VK, and the sign-in before does not get it back either.
+func TestTurnCredsKeptPerVKSignIn(t *testing.T) {
+	path := withTurnCredsFile(t)
+	now := time.Now()
+	links := []string{credsLinkA}
+	acctA, acctB := vkAccountKey("remixsid=a; p=a"), vkAccountKey("remixsid=b; p=b")
+	userA := stampedUser(now.Add(8*time.Hour), "a")
+	loadTurnCreds(links, credsMode, acctA, nil, now)
+	fetchGroup(t, 0, credsLinkA, vkCreds(userA))
+
+	// The same sign-in: the next start of this process, and of the next one.
+	loadTurnCreds(links, credsMode, acctA, nil, now)
+	if got, _, _ := fetchGroup(t, 0, credsLinkA, noFetch(t)); got != userA {
+		t.Fatalf("the same sign-in, this process: %s", got)
+	}
+	forgetTurnCreds()
+	loadTurnCreds(links, credsMode, acctA, nil, now)
+	if got, _, _ := fetchGroup(t, 0, credsLinkA, noFetch(t)); got != userA {
+		t.Fatalf("the same sign-in, next process: %s", got)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "remixsid") {
+		t.Fatalf("the VK session in the file: %s", raw)
+	}
+
+	// Signed out, this process: the account's credential is dropped.
+	loadTurnCreds(links, credsMode, "", nil, now)
+	anon := stampedUser(now.Add(8*time.Hour), "anon")
+	if got, _, _ := fetchGroup(t, 0, credsLinkA, vkCreds(anon)); got != anon {
+		t.Fatalf("signed out, served %s", got)
+	}
+	if f := readTurnCredsFile(t, path); f.Account != "" || len(f.Slots) != 1 || f.Slots[0].User != anon {
+		t.Fatalf("file after the sign-out: %+v", f)
+	}
+
+	// Signed in as B, next process: a file of no sign-in is not read back.
+	forgetTurnCreds()
+	loadTurnCreds(links, credsMode, acctB, nil, now)
+	userB := stampedUser(now.Add(8*time.Hour), "b")
+	if got, _, _ := fetchGroup(t, 0, credsLinkA, vkCreds(userB)); got != userB {
+		t.Fatalf("signed in as B, served %s", got)
+	}
+	if f := readTurnCredsFile(t, path); f.Account != acctB || len(f.Slots) != 1 || f.Slots[0].User != userB {
+		t.Fatalf("file after the sign-in as B: %+v", f)
+	}
+
+	// Back to A, this process: B's credential is dropped, and A's of before is
+	// not taken back.
+	loadTurnCreds(links, credsMode, acctA, nil, now)
+	userA2 := stampedUser(now.Add(8*time.Hour), "a2")
+	if got, _, _ := fetchGroup(t, 0, credsLinkA, vkCreds(userA2)); got != userA2 {
+		t.Fatalf("back to A, served %s", got)
+	}
+}
+
+// The first start of a process names a sign-in its mirror did not have: that
+// is no change, and the file is read, not cleared.
+func TestTurnCredsFirstStartReadsTheFileOfItsSignIn(t *testing.T) {
+	withTurnCredsFile(t)
+	now := time.Now()
+	acct := vkAccountKey("remixsid=a; p=a")
+	user := stampedUser(now.Add(8*time.Hour), "a")
+	loadTurnCreds([]string{credsLinkA}, credsMode, acct, nil, now)
+	fetchGroup(t, 0, credsLinkA, vkCreds(user))
+
+	forgetTurnCreds()
+	loadTurnCreds([]string{credsLinkA}, credsMode, acct, nil, now.Add(time.Minute))
+	if got, _, _ := fetchGroup(t, 0, credsLinkA, noFetch(t)); got != user {
+		t.Fatalf("first start of a process: %s", got)
+	}
+	if wasDropped(TurnCredentials{Username: user}) {
+		t.Fatal("the first start dropped the credential of its own sign-in")
 	}
 }

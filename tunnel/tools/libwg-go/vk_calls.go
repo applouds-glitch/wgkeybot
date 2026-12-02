@@ -456,12 +456,14 @@ func vkCallsAPIError(step string, resp map[string]interface{}) error {
 	if int(code) == 14 {
 		return fmt.Errorf("%s: %w (error_code 14): %s", step, errVKCallsCaptchaGate, msg)
 	}
-	// 9005 is the legacy call domain's "anonymous joins refused" (getTokenChain
-	// maps it to CALL_REQUIRES_AUTH there); whether the messages.* endpoints
-	// use the same code is undocumented, so the type is only advisory here:
-	// fetchVkCreds still falls back to the legacy chain for the verdict, and
-	// only the link check acts on it directly.
-	if int(code) == 9005 {
+	// 960 is how messages.getCallPreview refuses anonymous joins ("Call requires
+	// auth: anonymous calls are disabled" — every link since 2026-12-02, made-up
+	// ones included); 9005 is the legacy call domain's word for the same
+	// (getTokenChain maps it to CALL_REQUIRES_AUTH there), and on 12-02 the
+	// legacy chain answered 9005 to every link this flow got 960 for. So
+	// fetchVkCreds acts on it: the signed-in VK account if there is one, never
+	// the legacy chain (vk_account.go).
+	if int(code) == 960 || int(code) == 9005 {
 		return fmt.Errorf("%w: %s: VK API error_code=%d: %s", errCallRequiresAuth, step, int(code), msg)
 	}
 	if isRetryableVKCode(int(code)) {

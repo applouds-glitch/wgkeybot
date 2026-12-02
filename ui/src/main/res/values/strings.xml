@@ -472,7 +472,7 @@
          single subtitle line, so they stay short and end in the one action that
          helps. -->
     <string name="wgk_status_sub_failed_call_gone">Call link is gone, refresh the config</string>
-    <string name="wgk_status_sub_failed_call_auth">Call needs an account, refresh the config</string>
+    <string name="wgk_status_sub_failed_call_auth">VK needs an account: sign in to VK</string>
     <string name="wgk_status_sub_failed_captcha">Captcha could not be solved, try later</string>
     <string name="wgk_status_sub_failed_creds">Could not get credentials, try later</string>
 
@@ -580,6 +580,8 @@
     <string name="turn_start_failed">Failed to establish TURN connection</string>
     <string name="turn_vk_unreachable">VK does not answer over this network, so the connection cannot be set up. Check that you have internet access (mobile data, balance) or try Wi-Fi.</string>
     <string name="turn_call_requires_auth">VKontakte authorization required</string>
+    <string name="turn_vk_account_banned">VK says this account is deleted or blocked</string>
+    <string name="turn_vk_login_rejected">VK no longer accepts the saved sign-in</string>
     <string name="turn_call_unavailable">Call ended or the link is invalid</string>
     <string name="vpn_alert_channel_name">VPN alerts</string>
     <string name="tunnel_connection_lost_title">VPN disconnected</string>
@@ -742,4 +744,29 @@
     <string name="wgk_tv_pane_update_note">If Android refuses to install, allow unknown sources: Settings → Apps → Security &amp; restrictions → Unknown sources → WGKeyBot.</string>
     <string name="wgk_tv_pane_expert_help">MTU, DNS and your own VK links.</string>
     <string name="wgk_tv_pane_expert_note">Turn it on only when support asks you to: a wrong MTU or DNS breaks the connection, and putting it right is harder with a remote than with a phone.</string>
+
+    <!-- VK account (since 2026-12-02 VK refuses anonymous joins to calls) -->
+    <string name="wgk_vk_login_title">VK sign-in</string>
+    <string name="wgk_vk_login_cancel">Cancel</string>
+    <string name="wgk_vk_login_hint">VK has closed anonymous access to calls. Sign in to a VK account: through it the app gets access to VK\'s call servers. The password is typed on VK\'s page only and is not saved in the app. A separate account will do.</string>
+    <string name="wgk_vk_login_done">Signed in to VK</string>
+    <string name="wgk_vk_login_store_failed">Signed in, but this phone could not store the sign-in securely, so it was not saved.</string>
+    <string name="wgk_vk_account_label">VK account</string>
+    <string name="wgk_vk_account_signed_out">Not signed in. Needed while VK keeps anonymous access to calls closed</string>
+    <string name="wgk_vk_account_signed_in">Signed in. Tap to sign out</string>
+    <string name="wgk_vk_account_signout_title">Sign out of VK?</string>
+    <string name="wgk_vk_account_signout_message">Without an account the app cannot get access to VK calls while anonymous access is closed.</string>
+    <string name="wgk_vk_account_signout">Sign out</string>
+    <string name="wgk_vk_auth_needed_title">Sign in to VK</string>
+    <string name="wgk_vk_auth_needed_message">VK has closed anonymous access to calls, so connecting needs a VK account. Sign in now?</string>
+    <string name="wgk_vk_auth_rejected_message">VK no longer accepts the saved sign-in. Sign in again?</string>
+    <string name="wgk_vk_auth_needed_notify">VK has closed anonymous access to calls. Tap to sign in to a VK account and connect.</string>
+    <string name="wgk_vk_auth_rejected_notify">VK no longer accepts the saved sign-in. Tap to sign in again and connect.</string>
+    <string name="wgk_vk_auth_banned_message">VK says this VK account is deleted, blocked or frozen, so it cannot be used for calls. Check it in the VK app, or sign in to another account.</string>
+    <string name="wgk_vk_auth_banned_notify">VK says this VK account is deleted, blocked or frozen. Tap to sign in to another account.</string>
+    <string name="wgk_tv_vk_account_in">Signed in</string>
+    <string name="wgk_tv_vk_account_out">Not signed in</string>
+    <string name="wgk_tv_pane_vk_account_help">VK has closed anonymous access to calls: connecting needs a VK account.</string>
+    <string name="wgk_tv_pane_vk_account_note">VK\'s page opens for the sign-in. On a TV the quickest way is the QR code, if VK shows one: scan it with the VK app on your phone.</string>
+    <string name="wgk_vk_auth_needed_signin">Sign in</string>
 </resources>

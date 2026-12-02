@@ -6,6 +6,7 @@ package com.wireguard.android.activity
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.service.quicksettings.TileService
 import android.util.Log
@@ -27,6 +28,10 @@ import kotlinx.coroutines.launch
  * settings tile and the home-screen widget. Both toggle silently on their own;
  * they come here when the VPN consent dialog has to be shown, and only an
  * activity can host that.
+ *
+ * The VK sign-in comes here too once it is done ([upIntent]): to bring the
+ * tunnel up, never down — the sign-in may have been opened from a notification
+ * long after the failed connect, with the tunnel up by other means since.
  *
  * It lives in a task of its own (taskAffinity="" in the manifest) and leaves
  * with [finish], never finishAffinity: launched into the app's task it dragged
@@ -66,14 +71,21 @@ class TunnelToggleActivity : AppCompatActivity() {
      * its state once the toggle has settled.
      */
     private fun toggleTunnel() {
-        toggleInBackground(applicationContext)
+        toggleInBackground(applicationContext, upOnly = intent.getBooleanExtra(EXTRA_UP_ONLY, false))
         finish()
     }
 
     companion object {
         private const val TAG = "WireGuard/TunnelToggleActivity"
+        private const val EXTRA_UP_ONLY = "up_only"
 
-        private fun toggleInBackground(context: Context) {
+        /** Brings the tunnel up (consent dialog included) and leaves it alone if it is up or coming up. */
+        fun upIntent(context: Context): Intent =
+            Intent(context, TunnelToggleActivity::class.java)
+                .putExtra(EXTRA_UP_ONLY, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+        private fun toggleInBackground(context: Context, upOnly: Boolean) {
             applicationScope.launch {
                 val manager = Application.getTunnelManager()
                 val tunnel = manager.primaryTunnel()
@@ -86,6 +98,7 @@ class TunnelToggleActivity : AppCompatActivity() {
                 // connect the state is still DOWN, so the tap that cancels it would
                 // paint Connecting.
                 val goingUp = manager.resolveToggle(tunnel) == Tunnel.State.UP
+                if (upOnly && !goingUp) return@launch
                 if (goingUp) tracker.signalUserConnect() else tracker.signalUserDisconnect()
                 try {
                     tunnel.setStateAsync(Tunnel.State.TOGGLE)
@@ -93,7 +106,10 @@ class TunnelToggleActivity : AppCompatActivity() {
                     val message = context.getString(R.string.toggle_error, ErrorMessages[e])
                     Log.e(TAG, message, e)
                     tracker.signalUserDisconnect()
-                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                    val signIn = VkLoginActivity.offerAfterFailure(context, e) {
+                        context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                    if (!signIn) Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 } finally {
                     TileService.requestListeningState(context, ComponentName(context, QuickTileService::class.java))
                 }

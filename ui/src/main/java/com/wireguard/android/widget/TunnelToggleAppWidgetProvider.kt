@@ -23,10 +23,12 @@ import com.wireguard.android.Application
 import com.wireguard.android.R
 import com.wireguard.android.activity.MainActivity
 import com.wireguard.android.activity.TunnelToggleActivity
+import com.wireguard.android.activity.VkLoginActivity
 import com.wireguard.android.backend.GoBackend
 import com.wireguard.android.backend.Tunnel
 import com.wireguard.android.fragment.TunnelState
 import com.wireguard.android.model.ObservableTunnel
+import com.wireguard.android.turn.VkAccount
 import com.wireguard.android.util.ErrorMessages
 import com.wireguard.android.util.applicationScope
 import kotlinx.coroutines.launch
@@ -57,6 +59,17 @@ class TunnelToggleAppWidgetProvider : AppWidgetProvider() {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 }
                 context.startActivity(openApp)
+                return@launch
+            }
+            // VK refused the last connect for want of an account: the sign-in
+            // first, and the tunnel comes up from there (before the consent check,
+            // which would only lead to the same refusal).
+            if (VkAccount.getInstance(context).shouldSignInFirst() &&
+                Application.getTunnelManager().resolveToggle(tunnel) == Tunnel.State.UP
+            ) {
+                context.startActivity(
+                    VkLoginActivity.intent(context, connectAfter = true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
                 return@launch
             }
             // VpnService.prepare() returns non-null only when the user has never
@@ -90,7 +103,12 @@ class TunnelToggleAppWidgetProvider : AppWidgetProvider() {
             } catch (e: Throwable) {
                 Log.e(TAG, "Widget toggle failed", e)
                 tracker.signalUserDisconnect()
-                Toast.makeText(
+                // VK wants an account: the sign-in, while the tap still lets the app
+                // open a screen, and a notification that opens it.
+                val signIn = VkLoginActivity.offerAfterFailure(context, e) {
+                    context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+                if (!signIn) Toast.makeText(
                     context,
                     context.getString(R.string.toggle_error, ErrorMessages[e]),
                     Toast.LENGTH_LONG

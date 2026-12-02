@@ -349,6 +349,15 @@ public final class TurnBackend {
     public static native void wgSetStateDir(String dir);
 
     /**
+     * The signed-in VK session for TURN credentials, as a Cookie header
+     * ("remixsid=…; p=…"), or "" when nobody is signed in. VK refuses anonymous
+     * joins to calls since 2026-12-02; native then joins as this user
+     * (vk_account.go). Set before every {@link #wgTurnProxyStart}; a session VK
+     * no longer accepts makes the start return -6.
+     */
+    public static native void wgSetVkAccount(String cookieHeader);
+
+    /**
      * The user has just unlocked the device: every native stream asks its relay
      * whether its allocation survived the pause and listens for a probe's echo,
      * so a stream whose NAT mapping died in the pause is recycled in about a

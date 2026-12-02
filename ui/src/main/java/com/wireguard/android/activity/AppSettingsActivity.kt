@@ -54,6 +54,7 @@ import com.wireguard.android.turn.ConnectionMode
 import com.wireguard.android.turn.ExpertOverrides
 import com.wireguard.android.turn.ExpertSettings
 import com.wireguard.android.turn.TurnConfigProcessor
+import com.wireguard.android.turn.VkAccount
 import com.wireguard.android.turn.VkLinks
 import com.wireguard.android.turn.RelayTransport
 import com.wireguard.android.updater.GithubReleases
@@ -129,6 +130,7 @@ class AppSettingsActivity : AppCompatActivity() {
         observeConnectionModeOffer()
         bindRelayTransport()
         bindBatteryEconomy()
+        bindVkAccount()
         bindAutoRefresh()
         bindTheme()
         bindUpdateCheck()
@@ -407,6 +409,41 @@ class AppSettingsActivity : AppCompatActivity() {
                 BatteryEconomy.setEnabled(this@AppSettingsActivity, enabled)
                 wgkSwitch.isChecked = enabled
                 Application.getTurnProxyManager().onEconomyChanged()
+            }
+        }
+    }
+
+    /**
+     * The VK account credentials come from while VK keeps anonymous joins to
+     * calls closed ([VkAccount]): signs in on VK's page, or out after asking.
+     * On a TV the row has a section and a pane of its own.
+     */
+    private fun bindVkAccount() {
+        val row = binding.wgkVkAccountRow
+        val account = VkAccount.getInstance(this)
+        row.wgkRowIcon.setImageResource(R.drawable.ic_key)
+        row.wgkRowLabel.setText(R.string.wgk_vk_account_label)
+        row.wgkRowValue.maxLines = 3
+        row.wgkRowBtn.setOnClickListener {
+            if (!account.signedIn.value) {
+                startActivity(Intent(this, VkLoginActivity::class.java))
+                return@setOnClickListener
+            }
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.wgk_vk_account_signout_title)
+                .setMessage(R.string.wgk_vk_account_signout_message)
+                .setPositiveButton(R.string.wgk_vk_account_signout) { _, _ -> account.signOut() }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                account.signedIn.collect { signedIn ->
+                    row.wgkRowValue.setText(
+                        if (signedIn) R.string.wgk_vk_account_signed_in else R.string.wgk_vk_account_signed_out
+                    )
+                    renderTvSections()
+                }
             }
         }
     }
@@ -806,6 +843,8 @@ class AppSettingsActivity : AppCompatActivity() {
                 b.wgkChoiceStandard.root, b.wgkChoiceReserve.root),
             tvSection(b.wgkTvSectionTransport, b.wgkTvPaneTransport, R.string.wgk_relay_transport_title,
                 b.wgkTransportAuto.root, b.wgkTransportUdp.root, b.wgkTransportTcp.root),
+            tvSection(b.wgkTvSectionVkAccount, b.wgkTvPaneVkAccount, R.string.wgk_vk_account_label,
+                b.wgkVkAccountRow.root),
             tvSection(b.wgkTvSectionConfig, b.wgkTvPaneConfig, R.string.wgk_profile_name,
                 b.wgkAutoRefreshRow.root, b.wgkTvConfigRefreshRow?.root),
             tvSection(b.wgkTvSectionTheme, b.wgkTvPaneTheme, R.string.wgk_settings_section_appearance,
@@ -876,6 +915,10 @@ class AppSettingsActivity : AppCompatActivity() {
             // Not "TCP (Rostelecom)": the section row has room for a word.
             RelayTransport.Mode.TCP -> R.string.wgk_tv_value_tcp
         })
+        b.wgkTvSectionVkAccount?.wgkTvSectionValue?.setText(
+            if (VkAccount.getInstance(this).signedIn.value) R.string.wgk_tv_vk_account_in
+            else R.string.wgk_tv_vk_account_out
+        )
         b.wgkTvSectionConfig?.wgkTvSectionValue?.setText(
             if (AuthStore.getInstance(this).isAutoRefreshEnabled()) R.string.wgk_tv_config_auto
             else R.string.wgk_tv_config_manual

@@ -33,6 +33,7 @@ extern void wgTurnProxySetEconomy(int on);
 extern int wgPeerConflictSeconds(void);
 extern int wgTurnCheckVKLink(const char *link);
 extern void wgSetStateDir(const char *dir);
+extern void wgSetVkAccount(const char *cookie);
 extern int wgTetherStart(const char *bind_ip, int port, const char *dns_servers, const char *tunnel_addrs, const char *routing_dir, const char *direct_dns);
 extern void wgTetherStop(void);
 extern char *wgTetherStats(void);
@@ -678,6 +679,16 @@ JNIEXPORT void JNICALL Java_com_wireguard_android_backend_TurnBackend_wgSetState
 		(*env)->ReleaseStringUTFChars(env, dir, dir_jni);
 	wgSetStateDir(dir_str ? dir_str : "");
 	free(dir_str);
+}
+
+JNIEXPORT void JNICALL Java_com_wireguard_android_backend_TurnBackend_wgSetVkAccount(JNIEnv *env, jclass c, jstring cookie)
+{
+	const char *cookie_jni = cookie ? (*env)->GetStringUTFChars(env, cookie, 0) : NULL;
+	char *cookie_str = cookie_jni ? strdup(cookie_jni) : NULL;
+	if (cookie_jni)
+		(*env)->ReleaseStringUTFChars(env, cookie, cookie_jni);
+	wgSetVkAccount(cookie_str ? cookie_str : "");
+	free(cookie_str);
 }
 
 JNIEXPORT void JNICALL Java_com_wireguard_android_backend_TurnBackend_wgTurnProxyStop(JNIEnv *env, jclass c)

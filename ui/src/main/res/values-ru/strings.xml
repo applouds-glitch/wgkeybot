@@ -307,6 +307,8 @@
     <string name="turn_start_failed">Не удалось установить соединение через TURN</string>
     <string name="turn_vk_unreachable">VK не отвечает через эту сеть, подключиться не получится. Проверьте, есть ли интернет (мобильные данные, баланс), или попробуйте Wi-Fi.</string>
     <string name="turn_call_requires_auth">Звонок требует входа в VK</string>
+    <string name="turn_vk_account_banned">VK сообщает, что этот аккаунт удалён или заблокирован</string>
+    <string name="turn_vk_login_rejected">VK больше не принимает сохранённый вход</string>
     <string name="turn_call_unavailable">Звонок завершён или ссылка недействительна</string>
     <string name="vpn_alert_channel_name">Уведомления VPN</string>
     <string name="tunnel_connection_lost_title">VPN отключён</string>
@@ -448,7 +450,7 @@
          single subtitle line, so they stay short and end in the one action that
          helps. -->
     <string name="wgk_status_sub_failed_call_gone">Ссылка на звонок недоступна. Обновите конфигурацию.</string>
-    <string name="wgk_status_sub_failed_call_auth">Звонок требует входа. Обновите конфигурацию.</string>
+    <string name="wgk_status_sub_failed_call_auth">VK требует вход: войдите в аккаунт VK</string>
     <string name="wgk_status_sub_failed_captcha">Капча не пройдена, попробуйте позже</string>
     <string name="wgk_status_sub_failed_creds">Не удалось получить данные подключения. Попробуйте позже.</string>
 
@@ -740,4 +742,29 @@
     <string name="wgk_tv_pane_update_note">Если Android не даёт установить, разрешите неизвестные источники: Настройки → Приложения → Безопасность и ограничения → Неизвестные источники → WGKeyBot.</string>
     <string name="wgk_tv_pane_expert_help">MTU, DNS и свои ссылки VK.</string>
     <string name="wgk_tv_pane_expert_note">Включайте только по просьбе поддержки: неверный MTU или DNS ломает подключение, и восстановить его с пульта труднее, чем с телефона.</string>
+
+    <!-- Аккаунт VK (с 2026-12-02 VK не пускает в звонки анонимно) -->
+    <string name="wgk_vk_login_title">Вход в VK</string>
+    <string name="wgk_vk_login_cancel">Отмена</string>
+    <string name="wgk_vk_login_hint">VK закрыл анонимный доступ к звонкам. Войдите в аккаунт VK — через него приложение получит доступ к серверам звонков. Пароль вводится только на странице VK и в приложении не сохраняется. Подойдёт и отдельный аккаунт.</string>
+    <string name="wgk_vk_login_done">Вход в VK выполнен</string>
+    <string name="wgk_vk_login_store_failed">Вход выполнен, но телефон не смог сохранить его в защищённом виде, поэтому он не сохранён.</string>
+    <string name="wgk_vk_account_label">Аккаунт VK</string>
+    <string name="wgk_vk_account_signed_out">Вход не выполнен. Нужен, пока VK держит анонимный доступ к звонкам закрытым</string>
+    <string name="wgk_vk_account_signed_in">Вход выполнен. Нажмите, чтобы выйти</string>
+    <string name="wgk_vk_account_signout_title">Выйти из аккаунта VK?</string>
+    <string name="wgk_vk_account_signout_message">Без аккаунта приложение не получит доступ к звонкам VK, пока анонимный доступ закрыт.</string>
+    <string name="wgk_vk_account_signout">Выйти</string>
+    <string name="wgk_vk_auth_needed_title">Нужен вход в VK</string>
+    <string name="wgk_vk_auth_needed_message">VK закрыл анонимный доступ к звонкам, для подключения нужен аккаунт VK. Войти сейчас?</string>
+    <string name="wgk_vk_auth_rejected_message">VK больше не принимает сохранённый вход. Войти снова?</string>
+    <string name="wgk_vk_auth_needed_notify">VK закрыл анонимный доступ к звонкам. Нажмите, чтобы войти в аккаунт VK и подключиться.</string>
+    <string name="wgk_vk_auth_rejected_notify">VK больше не принимает сохранённый вход. Нажмите, чтобы войти снова и подключиться.</string>
+    <string name="wgk_vk_auth_banned_message">VK сообщает, что этот аккаунт удалён, заблокирован или заморожен, и для звонков его использовать нельзя. Проверьте его в приложении VK или войдите в другой аккаунт.</string>
+    <string name="wgk_vk_auth_banned_notify">VK сообщает, что этот аккаунт удалён, заблокирован или заморожен. Нажмите, чтобы войти в другой аккаунт.</string>
+    <string name="wgk_tv_vk_account_in">Вход выполнен</string>
+    <string name="wgk_tv_vk_account_out">Нет входа</string>
+    <string name="wgk_tv_pane_vk_account_help">VK закрыл анонимный доступ к звонкам: для подключения нужен аккаунт VK.</string>
+    <string name="wgk_tv_pane_vk_account_note">Для входа откроется страница VK. На TV быстрее всего войти по QR-коду, если VK его покажет: отсканируйте его приложением VK на телефоне.</string>
+    <string name="wgk_vk_auth_needed_signin">Войти</string>
 </resources>

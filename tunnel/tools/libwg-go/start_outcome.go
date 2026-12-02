@@ -66,3 +66,12 @@ func prefetchOutcomeCode(groups, ownNetworkFails int, credsObtained, vkHeard, ne
 	}
 	return 0
 }
+
+// startVKAccountRejected: VK no longer accepts the signed-in VK session the app
+// handed native (errVKAccountRejected). TurnProxyManager forgets it and asks the
+// user to sign in again; another stream count would ask VK the same.
+const startVKAccountRejected int32 = -6
+
+// startVKAccountBanned: VK says the signed-in account is deleted or banned
+// (errVKAccountBanned). Like -6, except the app asks for another account.
+const startVKAccountBanned int32 = -7

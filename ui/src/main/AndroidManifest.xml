@@ -160,6 +160,12 @@
             android:parentActivityName=".activity.AppSettingsActivity" />
 
         <activity
+            android:name=".activity.VkLoginActivity"
+            android:exported="false"
+            android:label="@string/wgk_vk_login_title"
+            android:theme="@style/AppTheme.NoActionBar" />
+
+        <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
             android:screenOrientation="portrait"
             tools:replace="screenOrientation" />

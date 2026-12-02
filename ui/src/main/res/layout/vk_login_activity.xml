@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <!-- Sign-in to VK on VK's own page: toolbar, one line on what the account
+         is for, and the page. Insets applied in the activity. -->
+    <LinearLayout
+        android:id="@+id/wgk_vk_login_root"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/wgk_background"
+        android:orientation="vertical">
+
+        <com.google.android.material.appbar.MaterialToolbar
+            android:id="@+id/wgk_vk_login_toolbar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="?attr/actionBarSize"
+            app:navigationIcon="@drawable/ic_arrow_back"
+            app:navigationContentDescription="@string/wgk_vk_login_cancel"
+            app:title="@string/wgk_vk_login_title"
+            app:titleTextColor="@color/wgk_on_surface"
+            app:titleTextAppearance="@style/TextAppearance.WGKeyBot.ScreenTitle" />
+
+        <TextView
+            android:id="@+id/wgk_vk_login_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="8dp"
+            android:text="@string/wgk_vk_login_hint"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="@color/wgk_on_surface_variant" />
+
+        <ProgressBar
+            android:id="@+id/wgk_vk_login_progress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="2dp"
+            android:indeterminate="true" />
+
+        <WebView
+            android:id="@+id/wgk_vk_login_web"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+    </LinearLayout>
+</layout>

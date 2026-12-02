@@ -73,6 +73,7 @@ import com.wireguard.android.util.ConnectionLink
 import com.wireguard.android.updater.UpdateActivity
 import com.wireguard.android.updater.UpdatePolicy
 import com.wireguard.android.activity.AppSettingsActivity
+import com.wireguard.android.activity.VkLoginActivity
 import com.wireguard.android.util.SubscriptionStatus
 import com.wireguard.android.util.formatConfigLoadedAt
 import com.wireguard.android.util.formatSubscriptionDay
@@ -144,7 +145,7 @@ class TunnelListFragment : BaseFragment() {
                             throw e
                         }
                         vm.notifyTunnelDown()
-                        showSnackbar(ErrorMessages[e])
+                        showConnectError(e)
                     }
                 }
             } else {
@@ -267,6 +268,41 @@ class TunnelListFragment : BaseFragment() {
 
     override fun onSelectedTunnelChanged(oldTunnel: ObservableTunnel?, newTunnel: ObservableTunnel?) = Unit
 
+    // ── VK sign-in ─────────────────────────────────────────────────────────────
+
+    /** Back from VK's sign-in page: signed in, so the connect the user wanted goes ahead. */
+    private val vkLoginLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == android.app.Activity.RESULT_OK && isAdded) toggleWgKeybot()
+        }
+
+    /**
+     * A connect that failed: VK refusing the call without an account (anonymous
+     * joins closed since 2026-12-02, or the saved sign-in no longer taken) is a
+     * question to the user — sign in now? — and everything else a snackbar.
+     */
+    private fun showConnectError(e: Throwable) {
+        val authNeeded = VkLoginActivity.authFailure(e)
+        if (authNeeded == null) {
+            showSnackbar(ErrorMessages[e])
+            return
+        }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.wgk_vk_auth_needed_title)
+            .setMessage(
+                when {
+                    authNeeded.accountBanned -> R.string.wgk_vk_auth_banned_message
+                    authNeeded.accountRejected -> R.string.wgk_vk_auth_rejected_message
+                    else -> R.string.wgk_vk_auth_needed_message
+                }
+            )
+            .setPositiveButton(R.string.wgk_vk_auth_needed_signin) { _, _ ->
+                vkLoginLauncher.launch(Intent(requireContext(), VkLoginActivity::class.java))
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     // ── Toggle tunnel ──────────────────────────────────────────────────────────
 
     private fun toggleWgKeybot() {
@@ -348,7 +384,7 @@ class TunnelListFragment : BaseFragment() {
                     throw e
                 }
                 vm.notifyTunnelDown()
-                if (!vm.cancelledByUser) showSnackbar(ErrorMessages[e])
+                if (!vm.cancelledByUser) showConnectError(e)
             } finally {
                 if (pendingTunnel == null) {
                     vm.cancelledByUser = false
