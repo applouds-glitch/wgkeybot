@@ -65,12 +65,84 @@ const (
 // ("remixsid=…; p=…"), "" when nobody is signed in.
 var vkAccountCookie atomic.Pointer[string]
 
+// vkAccountUserAgent is the User-Agent of the browser the user signed in to VK
+// with — the phone's WebView (VkAccount.userAgent) — "" when the app named none.
+var vkAccountUserAgent atomic.Pointer[string]
+
 // wgSetVkAccount is the app's word on the VK session: the Cookie header, or ""
-// after a sign-out. TurnProxyManager sets it before every proxy start.
+// after a sign-out, and the User-Agent of the WebView it was signed in with.
+// TurnProxyManager sets it before every proxy start.
 //
 //export wgSetVkAccount
-func wgSetVkAccount(cookieC *C.char) {
+func wgSetVkAccount(cookieC, userAgentC *C.char) {
 	setVKAccountCookie(C.GoString(cookieC))
+	setVKAccountUserAgent(C.GoString(userAgentC))
+}
+
+func setVKAccountUserAgent(ua string) {
+	ua = strings.TrimSpace(ua)
+	vkAccountUserAgent.Store(&ua)
+}
+
+func vkAccountUserAgentValue() string {
+	if ua := vkAccountUserAgent.Load(); ua != nil {
+		return *ua
+	}
+	return ""
+}
+
+// vkAccountIdentity is the browser every request made as the signed-in user
+// presents: the one the user signed in with, ok false if ua names no Chrome
+// major to pair a ClientHello with (vkChromeClientProfile).
+//
+// Not the session identity (vkSessionIdentity) the anonymous flow and the
+// captcha use. That one is the captcha persona, whose Android version is drawn
+// at random and changes every few attempts or 6 hours (CaptchaPersona): VK saw
+// the sign-in from the phone's WebView, then the session went on from a browser
+// claiming another device, and another again later — what a stolen session
+// looks like (2026-12-02, set against anton48/vk-turn-proxy-ios, whose cookie
+// path sends the WKWebView User-Agent it captured on every request). A WebView
+// is Chrome of its major, so the ClientHello and the shuffled extension order
+// are the session client's.
+//
+// What stays per request: the OK device_id of each fetch (getVKCredsViaAccount)
+// is new, as anton48's — one shared by the groups that fetch in parallel made
+// them one device joining one call twice, error_code 10 (CaptchaPersona).
+func vkAccountIdentity(ua string) (Profile, int, bool) {
+	ua = strings.TrimSpace(ua)
+	if ua == "" || len(ua) > 512 || strings.IndexFunc(ua, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		return Profile{}, 0, false
+	}
+	major := chromeMajorFromUA(ua)
+	if major <= 0 {
+		return Profile{}, 0, false
+	}
+	return Profile{UserAgent: ua, AcceptLanguage: vkRussianAcceptLanguage}, major, true
+}
+
+// vkUserAgentTag names a User-Agent in the log by a short digest: two lines
+// with the same tag went out as the same browser, which is what a reconnect is
+// to keep (vkAccountIdentity; on 2026-12-03 the Pixel's WebView gave two
+// processes two strings).
+func vkUserAgentTag(ua string) string {
+	sum := sha256.Sum256([]byte(ua))
+	return hex.EncodeToString(sum[:3])
+}
+
+// newVKAccountClient is the client for requests as the signed-in user, under
+// vkAccountIdentity of ua; a nil client and no error when ua gives none: the
+// caller's session client serves, as before the sign-in's browser was known. A
+// test replaces it.
+var newVKAccountClient = func(dialFor vkDialMaker, ua string) (tlsclient.HttpClient, Profile, int, error) {
+	profile, major, ok := vkAccountIdentity(ua)
+	if !ok {
+		return nil, Profile{}, 0, nil
+	}
+	client, err := newVKClientAs(dialFor, major)
+	if err != nil {
+		return nil, Profile{}, 0, err
+	}
+	return client, profile, major, nil
 }
 
 func setVKAccountCookie(cookie string) {
@@ -129,6 +201,93 @@ func vkAccountBannedf(format string, a ...interface{}) error {
 	return fmt.Errorf("%w: %w: %w: "+format, append([]interface{}{errCallRequiresAuth, errVKAccountRejected, errVKAccountBanned}, a...)...)
 }
 
+// vkAccountAPI is one conversation with VK as the signed-in user: the session
+// cookies go to VK's own hosts only, as a browser would send them, and the web
+// token rides as a bearer. Shared by the credential fetch and the own call
+// (vk_own_call.go).
+type vkAccountAPI struct {
+	ctx     context.Context
+	cookie  string
+	client  tlsclient.HttpClient
+	profile Profile
+}
+
+func (a vkAccountAPI) post(step, endpoint string, form neturl.Values, bearer string) (map[string]interface{}, error) {
+	req, err := fhttp.NewRequestWithContext(a.ctx, "POST", endpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, fmt.Errorf("%s: create request: %w", step, withoutRequestURL(err))
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("User-Agent", a.profile.UserAgent)
+	req.Header.Set("Accept", "*/*")
+	req.Header.Set("Accept-Language", profileAcceptLanguage(a.profile))
+	req.Header.Set("Origin", "https://"+vkAccountHost)
+	req.Header.Set("Referer", "https://"+vkAccountHost+"/")
+	// The VK session goes to VK's own hosts only, as a browser would send it:
+	// OK knows the user by the call token in session_data, not by VK's cookies.
+	if host := req.URL.Hostname(); host == vkAccountHost || strings.HasSuffix(host, "."+vkAccountHost) {
+		req.Header.Set("Cookie", a.cookie)
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return nil, transientVKCallsf("%s: %w: %w", step, errVKCallsNoResponse, withoutRequestURL(err))
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 500 {
+		return nil, transientVKCallsf("%s: HTTP %d", step, resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, transientVKCallsf("%s: read response: %w", step, err)
+	}
+	var out map[string]interface{}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, transientVKCallsf("%s: unmarshal JSON (HTTP %d)", step, resp.StatusCode)
+	}
+	return out, nil
+}
+
+// vkAccountAPIError classifies a VK API error in resp, nil without one.
+func vkAccountAPIError(step string, resp map[string]interface{}) error {
+	errObj, ok := resp["error"].(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	code, _ := errObj["error_code"].(float64)
+	msg, _ := errObj["error_msg"].(string)
+	if int(code) == vkAuthFailedCode {
+		return vkAccountRejectedf("%s: VK API error_code=%d: %s", step, int(code), msg)
+	}
+	if int(code) == vkUserGoneCode {
+		return vkAccountBannedf("%s: VK API error_code=%d: %s", step, int(code), msg)
+	}
+	if isRetryableVKCode(int(code)) {
+		return transientVKCallsf("%s: VK API error_code=%d: %s", step, int(code), msg)
+	}
+	return fmt.Errorf("%s: VK API error_code=%d: %s", step, int(code), msg)
+}
+
+// webToken is step 1: the session cookies → a web access token of VK's web app
+// (vkAccountAppID) and the id of the user it is for, 0 if VK names none. An
+// empty token is VK's answer to a session that is no longer signed in.
+func (a vkAccountAPI) webToken(step string) (string, int64, error) {
+	resp, err := a.post(step, "https://login."+vkAccountHost+"/?act=web_token",
+		neturl.Values{"version": {"1"}, "app_id": {vkAccountAppID}}, "")
+	if err != nil {
+		return "", 0, err
+	}
+	token, _ := extractVKCallsStr(resp, "data", "access_token")
+	if token == "" {
+		kind, _ := resp["type"].(string)
+		return "", 0, vkAccountRejectedf("%s: no access_token (type=%q)", step, kind)
+	}
+	uid, _ := extractVKCallsFloat(resp, "data", "user_id")
+	return token, int64(uid), nil
+}
+
 // getVKCredsViaAccount returns (username, password, resolvedTurnAddrs,
 // lifetimeSecs, error) for the call as the signed-in VK user. One attempt: the
 // worker's backoff repeats a fetch that failed on the way.
@@ -136,78 +295,16 @@ func getVKCredsViaAccount(ctx context.Context, link, cookie string, client tlscl
 	if cookie == "" {
 		return "", "", nil, 0, vkAccountRejectedf("no VK session")
 	}
+	api := vkAccountAPI{ctx: ctx, cookie: cookie, client: client, profile: profile}
+	post, apiError := api.post, vkAccountAPIError
 
-	post := func(step, endpoint string, form neturl.Values, bearer string) (map[string]interface{}, error) {
-		req, err := fhttp.NewRequestWithContext(ctx, "POST", endpoint, strings.NewReader(form.Encode()))
-		if err != nil {
-			return nil, fmt.Errorf("%s: create request: %w", step, withoutRequestURL(err))
-		}
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("User-Agent", profile.UserAgent)
-		req.Header.Set("Accept", "*/*")
-		req.Header.Set("Accept-Language", profileAcceptLanguage(profile))
-		req.Header.Set("Origin", "https://"+vkAccountHost)
-		req.Header.Set("Referer", "https://"+vkAccountHost+"/")
-		// The VK session goes to VK's own hosts only, as a browser would send it:
-		// OK knows the user by the call token in session_data, not by VK's cookies.
-		if host := req.URL.Hostname(); host == vkAccountHost || strings.HasSuffix(host, "."+vkAccountHost) {
-			req.Header.Set("Cookie", cookie)
-		}
-		if bearer != "" {
-			req.Header.Set("Authorization", "Bearer "+bearer)
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return nil, transientVKCallsf("%s: %w: %w", step, errVKCallsNoResponse, withoutRequestURL(err))
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode >= 500 {
-			return nil, transientVKCallsf("%s: HTTP %d", step, resp.StatusCode)
-		}
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return nil, transientVKCallsf("%s: read response: %w", step, err)
-		}
-		var out map[string]interface{}
-		if err := json.Unmarshal(body, &out); err != nil {
-			return nil, transientVKCallsf("%s: unmarshal JSON (HTTP %d)", step, resp.StatusCode)
-		}
-		return out, nil
-	}
-	apiError := func(step string, resp map[string]interface{}) error {
-		errObj, ok := resp["error"].(map[string]interface{})
-		if !ok {
-			return nil
-		}
-		code, _ := errObj["error_code"].(float64)
-		msg, _ := errObj["error_msg"].(string)
-		if int(code) == vkAuthFailedCode {
-			return vkAccountRejectedf("%s: VK API error_code=%d: %s", step, int(code), msg)
-		}
-		if int(code) == vkUserGoneCode {
-			return vkAccountBannedf("%s: VK API error_code=%d: %s", step, int(code), msg)
-		}
-		if isRetryableVKCode(int(code)) {
-			return transientVKCallsf("%s: VK API error_code=%d: %s", step, int(code), msg)
-		}
-		return fmt.Errorf("%s: VK API error_code=%d: %s", step, int(code), msg)
-	}
-
-	// Step 1: the session cookies → a web access token. An empty token is VK's
-	// answer to a session that is no longer signed in.
-	resp1, err := post("account step1 web_token", "https://login."+vkAccountHost+"/?act=web_token",
-		neturl.Values{"version": {"1"}, "app_id": {vkAccountAppID}}, "")
+	// Step 1: the session cookies → a web access token.
+	accessToken, uid, err := api.webToken("account step1 web_token")
 	if err != nil {
 		return "", "", nil, 0, err
 	}
-	accessToken, _ := extractVKCallsStr(resp1, "data", "access_token")
-	if accessToken == "" {
-		kind, _ := resp1["type"].(string)
-		return "", "", nil, 0, vkAccountRejectedf("account step1 web_token: no access_token (type=%q)", kind)
-	}
 	// Whose token it is says whether the session was a whole sign-in; the id
 	// itself stays out of the log.
-	uid, _ := extractVKCallsFloat(resp1, "data", "user_id")
 	turnLog("[VK Account] step1 OK, web access token (user id %s)", map[bool]string{true: "set", false: "missing"}[uid > 0])
 
 	// Step 2: the OK application key calls use. VK's own default if it names none.

@@ -66,7 +66,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.wireguard.android.backend.GoBackend
+import com.wireguard.android.turn.CredentialSource
 import com.wireguard.android.turn.TurnConfigProcessor
+import com.wireguard.android.turn.TurnProxyManager
+import com.wireguard.android.turn.TurnStartFatal
+import com.wireguard.android.turn.VkAccount
 import com.wireguard.android.util.ConnectionImport
 import com.wireguard.android.util.ConnectionImportErrors
 import com.wireguard.android.util.ConnectionLink
@@ -200,6 +204,26 @@ class TunnelListFragment : BaseFragment() {
             saveSplitTunnelApps(proxy, newSelections.toList(), excluded)
         }
 
+        // Where access to VK calls comes from (VkAccessWizardFragment): stored, and
+        // the user's own account asks for the VK sign-in at once. "Later" stores
+        // nothing; the next launch asks again.
+        childFragmentManager.setFragmentResultListener(
+            VkAccessWizardFragment.REQUEST, viewLifecycleOwner
+        ) { _, bundle ->
+            when (CredentialSource.parse(bundle.getString(VkAccessWizardFragment.KEY_SOURCE))) {
+                CredentialSource.Source.ACCOUNT -> {
+                    CredentialSource.choose(requireContext(), CredentialSource.Source.ACCOUNT)
+                    if (!VkAccount.getInstance(requireContext()).signedIn.value)
+                        startActivity(Intent(requireContext(), VkLoginActivity::class.java))
+                }
+                CredentialSource.Source.SERVER -> {
+                    CredentialSource.choose(requireContext(), CredentialSource.Source.SERVER)
+                    showSnackbar(getString(R.string.wgk_vk_access_server_chosen))
+                }
+                null -> Unit
+            }
+        }
+
         // First-launch split-tunneling wizard result.
         childFragmentManager.setFragmentResultListener(
             SplitTunnelWizardFragment.REQUEST_WIZARD, viewLifecycleOwner
@@ -282,6 +306,25 @@ class TunnelListFragment : BaseFragment() {
      * question to the user — sign in now? — and everything else a snackbar.
      */
     private fun showConnectError(e: Throwable) {
+        // Our server gave no access (CredentialSource = server): the way out is
+        // the user's own VK account, offered here as the server is offered below.
+        val serverFailure = generateSequence(e) { it.cause }.filterIsInstance<TurnStartFatal>().firstOrNull {
+            it.code == TurnProxyManager.START_SERVER_CREDS_UNAUTHORIZED ||
+                it.code == TurnProxyManager.START_SERVER_CREDS_UNAVAILABLE
+        }
+        if (serverFailure != null) {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.wgk_vk_access_title)
+                .setMessage(serverFailure.message)
+                .setPositiveButton(R.string.wgk_vk_access_use_account) { _, _ ->
+                    CredentialSource.choose(requireContext(), CredentialSource.Source.ACCOUNT)
+                    if (VkAccount.getInstance(requireContext()).signedIn.value) toggleWgKeybot()
+                    else vkLoginLauncher.launch(Intent(requireContext(), VkLoginActivity::class.java))
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            return
+        }
         val authNeeded = VkLoginActivity.authFailure(e)
         if (authNeeded == null) {
             showSnackbar(ErrorMessages[e])
@@ -298,6 +341,12 @@ class TunnelListFragment : BaseFragment() {
             )
             .setPositiveButton(R.string.wgk_vk_auth_needed_signin) { _, _ ->
                 vkLoginLauncher.launch(Intent(requireContext(), VkLoginActivity::class.java))
+            }
+            // The other way in (CredentialSource): no VK account, our server's
+            // access; the connect is tried again on it.
+            .setNeutralButton(R.string.wgk_vk_auth_use_server) { _, _ ->
+                CredentialSource.choose(requireContext(), CredentialSource.Source.SERVER)
+                toggleWgKeybot()
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
@@ -500,6 +549,9 @@ class TunnelListFragment : BaseFragment() {
             b.wgkFooterRow.wgkSplitValue.setTextColor(splitColor)
             b.wgkFooterRow.wgkSplitIcon.imageTintList = ColorStateList.valueOf(splitColor)
 
+            // The VK access choice first: connecting depends on it. The split
+            // wizard waits for a later pass while it is open.
+            maybeShowVkAccessWizard()
             maybeShowSplitWizard(auth, appsActive)
         }
     }
@@ -513,11 +565,27 @@ class TunnelListFragment : BaseFragment() {
         if (wizardLaunchedThisSession || auth.isSplitWizardShown()) return
         // Can't commit a fragment transaction once state is saved — retry on the next refresh.
         if (childFragmentManager.isStateSaved) return
+        if (childFragmentManager.findFragmentByTag(TAG_VK_ACCESS_WIZARD) != null) return
         if (appsActive) { auth.setSplitWizardShown(); return }
         if (childFragmentManager.findFragmentByTag(TAG_SPLIT_WIZARD) != null) return
         wizardLaunchedThisSession = true
         auth.setSplitWizardShown()
         SplitTunnelWizardFragment().show(childFragmentManager, TAG_SPLIT_WIZARD)
+    }
+
+    /**
+     * Asks once per app launch, while no choice is stored, where access to VK
+     * calls is to come from ([VkAccessWizardFragment]): at the same moment as the
+     * split-tunneling wizard — a configuration loaded with a live subscription —
+     * since before that there is nothing to connect. Not over another dialog.
+     */
+    private fun maybeShowVkAccessWizard() {
+        if (vkAccessAskedThisProcess || !CredentialSource.shouldAsk(requireContext())) return
+        if (childFragmentManager.isStateSaved) return
+        if (childFragmentManager.findFragmentByTag(TAG_SPLIT_WIZARD) != null) return
+        if (childFragmentManager.findFragmentByTag(TAG_VK_ACCESS_WIZARD) != null) return
+        vkAccessAskedThisProcess = true
+        VkAccessWizardFragment().show(childFragmentManager, TAG_VK_ACCESS_WIZARD)
     }
 
     private fun isTv(): Boolean = requireContext().isTv()
@@ -878,6 +946,7 @@ class TunnelListFragment : BaseFragment() {
             TunnelFailure.CallUnavailable  -> R.string.wgk_status_sub_failed_call_gone
             TunnelFailure.CallRequiresAuth -> R.string.wgk_status_sub_failed_call_auth
             TunnelFailure.CaptchaUnsolved  -> R.string.wgk_status_sub_failed_captcha
+            TunnelFailure.ServerRefused    -> R.string.wgk_status_sub_failed_server_refused
             TunnelFailure.Credentials      -> R.string.wgk_status_sub_failed_creds
             null                           -> R.string.wgk_status_sub_failed
         }
@@ -1090,8 +1159,9 @@ class TunnelListFragment : BaseFragment() {
                 showUpgradeRequired(e.downloadUrl)
             } catch (e: Exception) {
                 // lifecycleScope cancels this with the screen, and the answer comes
-                // when the request ends — up to 30 s later behind an API that does
-                // not answer — to a fragment that is no longer attached. getString
+                // when the request ends — up to a minute later behind an API that
+                // does not answer, the direct request and then the DNS tunnel — to
+                // a fragment that is no longer attached. getString
                 // throws there, out of a coroutine already cancelled, and nothing
                 // catches that: the process died, and the VPN service with it.
                 if (e is CancellationException) throw e
@@ -1487,6 +1557,8 @@ class TunnelListFragment : BaseFragment() {
             val snackbar = Snackbar.make(b.mainContainer, message, Snackbar.LENGTH_LONG)
             snackbar.setBackgroundTint(ContextCompat.getColor(requireContext(), R.color.wgk_surface_container_high))
             snackbar.setTextColor(ContextCompat.getColor(requireContext(), R.color.wgk_on_surface))
+            // Two lines by default cut an error off before the way out it names.
+            snackbar.setTextMaxLines(5)
             snackbar.show()
         } else {
             Toast.makeText(activity ?: Application.get(), message, Toast.LENGTH_SHORT).show()
@@ -1638,6 +1710,10 @@ class TunnelListFragment : BaseFragment() {
             refreshOnResume = true
         }
         private const val TAG_SPLIT_WIZARD = "split_wizard"
+        private const val TAG_VK_ACCESS_WIZARD = "vk_access_wizard"
+
+        /** Asked in this process already ("Later" asks again at the next launch). */
+        private var vkAccessAskedThisProcess = false
 
         /** Cross-fade of the whole connect control on a state change. Long enough
          *  to read as a transition, short enough that the tap that caused it still

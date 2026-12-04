@@ -30,12 +30,17 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
 import com.wireguard.android.R
+import com.wireguard.android.captcha.CaptchaNetworkBinding
 import com.wireguard.android.databinding.VkLoginActivityBinding
+import com.wireguard.android.turn.OwnVkCall
 import com.wireguard.android.turn.TurnProxyManager
 import com.wireguard.android.turn.TurnStartFatal
 import com.wireguard.android.turn.VkAccount
+import com.wireguard.android.util.LocaleGuard
+import com.wireguard.android.util.applicationScope
 import com.wireguard.android.util.localeWrapped
 import com.wireguard.android.util.lockPortraitOnPhone
+import kotlinx.coroutines.launch
 
 /**
  * Sign-in to VK for TURN credentials as a signed-in user ([VkAccount]): VK's own
@@ -62,6 +67,7 @@ class VkLoginActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var done = false
     private var pageFocused = false
+    private var didBindNetwork = false
 
     private val poll = object : Runnable {
         override fun run() {
@@ -80,6 +86,11 @@ class VkLoginActivity : AppCompatActivity() {
         setContentView(binding.root)
         applyInsets()
         binding.wgkVkLoginToolbar.setNavigationOnClickListener { finish() }
+
+        // Out from under the tunnel, as the captcha: VK sees the sign-in from the
+        // address the requests made as the user come from (native dials on the
+        // network TURN is on), not from the VPN server's.
+        didBindNetwork = CaptchaNetworkBinding.bind(this)
 
         val web = binding.wgkVkLoginWeb
         web.settings.javaScriptEnabled = true
@@ -144,11 +155,17 @@ class VkLoginActivity : AppCompatActivity() {
         ) ?: return
         done = true
         handler.removeCallbacks(poll)
+        // The browser VK saw this sign-in from: native goes on as it (VkAccount.userAgent).
+        VkAccount.getInstance(this).noteSignInUserAgent(binding.wgkVkLoginWeb.settings.userAgentString)
         if (!VkAccount.getInstance(this).save(header)) {
             binding.wgkVkLoginStatus.setText(R.string.wgk_vk_login_store_failed)
             return
         }
         Toast.makeText(this, R.string.wgk_vk_login_done, Toast.LENGTH_SHORT).show()
+        // The user's own VK call, at once: a connect right after waits for it
+        // rather than starting a second one (OwnVkCall).
+        val app = applicationContext
+        applicationScope.launch { OwnVkCall.ensure(app) }
         if (intent.getBooleanExtra(EXTRA_CONNECT_AFTER, false)) {
             // Through the toggle activity: it hosts the VPN consent dialog if
             // another VPN took it in between, and brings the tunnel up only.
@@ -165,6 +182,12 @@ class VkLoginActivity : AppCompatActivity() {
             destroy()
         }
         clearWebState()
+        if (didBindNetwork) {
+            didBindNetwork = false
+            CaptchaNetworkBinding.release(this)
+        }
+        // A WebView can put the system locale over the app's (LocaleGuard).
+        LocaleGuard.restore(this)
         super.onDestroy()
     }
 

@@ -766,7 +766,30 @@
     <string name="wgk_vk_auth_banned_notify">VK says this VK account is deleted, blocked or frozen. Tap to sign in to another account.</string>
     <string name="wgk_tv_vk_account_in">Signed in</string>
     <string name="wgk_tv_vk_account_out">Not signed in</string>
-    <string name="wgk_tv_pane_vk_account_help">VK has closed anonymous access to calls: connecting needs a VK account.</string>
+    <string name="wgk_tv_pane_vk_account_help">VK has closed anonymous access to calls: connecting needs a VK account, your own or one of ours through our server.</string>
     <string name="wgk_tv_pane_vk_account_note">VK\'s page opens for the sign-in. On a TV the quickest way is the QR code, if VK shows one: scan it with the VK app on your phone.</string>
     <string name="wgk_vk_auth_needed_signin">Sign in</string>
+
+    <!-- Where TURN credentials come from: the user's own VK account or our server (CredentialSource, VkAccessWizardFragment) -->
+    <string name="wgk_vk_access_title">Access to VK calls</string>
+    <string name="wgk_vk_access_body">The app carries your traffic through VK\'s call servers, which makes it hard to block. VK has closed anonymous access to them, so the app needs a VK account to get in: your own, or one of ours through our server.</string>
+    <string name="wgk_vk_access_account_title">Your own VK account</string>
+    <string name="wgk_vk_access_recommended">Recommended</string>
+    <string name="wgk_vk_access_account_desc">Your device gets access itself, as your account. It does not depend on our server, so it keeps working when our server cannot be reached.</string>
+    <string name="wgk_vk_access_account_risks">Risks: VK may freeze or block an account for unusual activity. Do not use your main account; create a separate one. The password is typed on VK\'s page only; the app keeps just the session, encrypted on this device.</string>
+    <string name="wgk_vk_access_server_title">Through our server</string>
+    <string name="wgk_vk_access_server_desc">No VK account needed: our server hands out access from accounts of its own. It may not work when our server cannot be reached (for example under an operator\'s whitelist) or is busy.</string>
+    <string name="wgk_vk_access_footer">You can change this at any time in Settings → Access to VK calls.</string>
+    <string name="wgk_vk_access_later">Decide later</string>
+    <string name="wgk_vk_access_server_chosen">Access to VK calls will come from our server</string>
+    <string name="wgk_vk_source_account_value">Your own VK account (recommended)</string>
+    <string name="wgk_vk_source_account_desc">Your device gets access itself. Do not use your main account: VK may freeze it.</string>
+    <string name="wgk_vk_source_server_value">Through our server</string>
+    <string name="wgk_vk_source_server_desc">No VK account needed. May not work when our server cannot be reached.</string>
+    <string name="wgk_tv_vk_source_server">Our server</string>
+    <string name="wgk_vk_auth_use_server">Use our server</string>
+    <string name="turn_server_creds_refused">Our server did not grant access to VK calls: the subscription has expired or the app\'s session is out of date. Refresh the configuration, or choose your own VK account in Settings.</string>
+    <string name="turn_server_creds_unavailable">Our server is not granting access to VK calls right now. Try again later, or choose your own VK account in Settings.</string>
+    <string name="wgk_status_sub_failed_server_refused">Our server refused access: check the subscription</string>
+    <string name="wgk_vk_access_use_account">Use my own VK account</string>
 </resources>

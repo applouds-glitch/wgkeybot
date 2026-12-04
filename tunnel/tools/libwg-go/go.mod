@@ -18,7 +18,10 @@ require (
 )
 
 require (
+	github.com/BurntSushi/toml v1.4.0
 	github.com/bogdanfinn/utls v1.7.7-barnius
+	github.com/klauspost/compress v1.19.2
+	github.com/pierrec/lz4/v4 v4.1.26
 	github.com/pion/rtp v1.10.5
 	github.com/pion/srtp/v3 v3.0.13
 	golang.org/x/crypto v0.55.0
@@ -30,7 +33,6 @@ require (
 	github.com/bdandy/go-socks4 v1.2.3 // indirect
 	github.com/bogdanfinn/quic-go-utls v1.0.9-utls // indirect
 	github.com/bogdanfinn/websocket v1.5.5-barnius // indirect
-	github.com/klauspost/compress v1.19.2 // indirect
 	github.com/pion/randutil v0.1.0 // indirect
 	github.com/pion/rtcp v1.2.17 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect

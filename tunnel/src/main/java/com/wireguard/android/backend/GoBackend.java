@@ -92,6 +92,8 @@ public final class GoBackend implements Backend {
     private static native int wgGetSocketV6(int handle);
     private static native void wgTurnOff(int handle);
     private static native int wgTurnOn(String ifName, int tunFd, String settings);
+    /** The DNS servers of the tunnel about to come up, comma-separated (native our_tunnel.go). */
+    private static native void wgSetTunnelDns(String dnsServers);
     private static native String wgVersion();
 
     @Override
@@ -306,6 +308,16 @@ public final class GoBackend implements Backend {
                 if (tun == null)
                     throw new BackendException(Reason.TUN_CREATION_ERROR);
                 Log.d(TAG, "Go backend " + wgVersion());
+                // What native code resolves through when it sends a request
+                // through this tunnel (our server's credentials): the servers
+                // the VPN hands the system above.
+                final StringBuilder dns = new StringBuilder();
+                for (final InetAddress addr : config.getInterface().getDnsServers()) {
+                    if (dns.length() > 0)
+                        dns.append(',');
+                    dns.append(addr.getHostAddress());
+                }
+                wgSetTunnelDns(dns.toString());
                 currentTunnelHandle = wgTurnOn(tunnel.getName(), tun.detachFd(), goConfig);
             }
             if (currentTunnelHandle < 0)

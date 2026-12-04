@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -21,9 +22,16 @@ type TurnCredentials struct {
 	Username    string
 	Password    string
 	ServerAddrs []string
-	ExpiresAt   time.Time
-	FetchedAt   time.Time
-	Link        string
+	// ExpiresAt is when the slot stops serving the credential and goes for its
+	// successor; for a source that states the end (ValidUntil), well before it.
+	ExpiresAt time.Time
+	// ValidUntil is the end the source itself states — our server's expires_at
+	// (credsDeadlines). Zero when it states none, as VK does. Until it, a
+	// credential whose successor could not be had is still served
+	// (keepCredsOnFailure).
+	ValidUntil time.Time
+	FetchedAt  time.Time
+	Link       string
 }
 
 // StreamCredentialsCache holds credentials for a group of streams sharing one cache slot.
@@ -35,6 +43,111 @@ type StreamCredentialsCache struct {
 	// (taken there inside mutex, never the other way round).
 	refreshMu   sync.Mutex
 	lastRefresh time.Time // guarded by refreshMu
+
+	// keptTries counts the fetches in a row that found no successor for a
+	// credential the slot kept serving (keepCredsOnFailure); guarded by mutex.
+	keptTries int
+
+	// failure is the slot's last failed fetch, until one succeeds; guarded by
+	// mutex.
+	failure credFailure
+}
+
+// credFailure is a slot's memory of its last failed fetch: what it failed with,
+// and when the group may go to VK again. Until then getCredsCached hands the
+// error to every worker of the group that comes for a credential, without a
+// trip of its own (slotFetchError).
+//
+// The slot's lock single-flighted the fetch, but not its failure: every worker
+// that had waited on the lock found the slot as empty as before, made its own
+// trip, and then waited on a backoff of its own. Ten streams in one group, ten
+// trips per round — and, signed in to a VK account, ten joins as the account,
+// each five requests (vk_account.go). Pixel, 2026-12-03, an OK join error
+// nothing classified: 34 joins in 30 s, one every 1.2 s, which is what a bot
+// looks like to VK and a ban risk for the user's account.
+//
+// The window is the backoff itself — credRetryDelay on the slot's streak, 30 s
+// up to 5 min, the cadence one worker kept before — so the group makes one trip
+// per step, however many streams it has. A window shorter than the backoff
+// would let a worker arriving in between go to VK on its own after all.
+//
+// Only a failure that a retry may fix is remembered. Not a terminal one
+// (isTerminalCredError: the workers give up on it), not a captcha (its global
+// lockout already paces every group: bumpCaptchaLockout), not one with no
+// network at all (the workers park, and fetch when it comes back:
+// waitForNetwork), not a stop. And the memory holds only while the fetch's own
+// circumstances do: the same link, the same start (credFailureEpoch) and the
+// same network (networkStamp) — a failure on the network left behind says
+// nothing about the next one, and the first worker there goes to VK.
+type credFailure struct {
+	err      error
+	link     string
+	streak   int // failed fetches in a row, in this start
+	failedAt time.Time
+	retryAt  time.Time    // the slot's next trip to VK, not before
+	epoch    uint64       // credFailureEpoch when the fetch began
+	network  networkStamp // the network the fetch began on
+}
+
+// credFailureEpoch is moved by forgetCredFailures: a memory of another epoch
+// holds nothing back.
+var credFailureEpoch atomic.Uint64
+
+// forgetCredFailures lets every slot's next fetch go to VK, whatever failed
+// before. Without the slots' locks: a lock is held across a whole fetch, a
+// captcha ladder of minutes, and a fetch that began before this carries the
+// epoch before, so its failure is forgotten too.
+func forgetCredFailures() { credFailureEpoch.Add(1) }
+
+// holds reports whether the slot's memory keeps a fetch for link from VK now.
+func (f credFailure) holds(link string, now time.Time) bool {
+	return f.err != nil && f.link == link && f.epoch == credFailureEpoch.Load() &&
+		now.Before(f.retryAt) && f.network.same(currentNetworkStamp())
+}
+
+// rememberCredFailure reports whether a fetch that failed with err goes into
+// the slot's memory (credFailure says which do).
+func rememberCredFailure(ctx context.Context, err error) bool {
+	return ctx.Err() == nil && isNetworkAvailable() && !isTerminalCredError(err) &&
+		!errors.Is(err, errCaptchaUnsolved) && !errors.Is(err, errCaptchaLockout)
+}
+
+// slotFetchError is a fetch's failure as the slot's memory hands it out: the
+// fetch's own error, and when the group's next trip is due.
+type slotFetchError struct {
+	err      error
+	streak   int
+	failedAt time.Time
+	retryAt  time.Time
+	shared   bool // the caller made no trip: the group's last fetch failed
+}
+
+func (e *slotFetchError) Error() string { return e.err.Error() }
+func (e *slotFetchError) Unwrap() error { return e.err }
+
+func (f credFailure) handOut(shared bool) *slotFetchError {
+	return &slotFetchError{err: f.err, streak: f.streak, failedAt: f.failedAt, retryAt: f.retryAt, shared: shared}
+}
+
+// nextCredFailure is the slot's memory after a fetch for link that began in
+// epoch on network failed with err, prev being the memory before it. The streak
+// goes on from prev's in the same start and for the same link, even across a
+// network change: that only lets one trip through early, and a VK that keeps
+// refusing keeps its backoff growing.
+func nextCredFailure(prev credFailure, err error, link string, epoch uint64, network networkStamp, now time.Time) credFailure {
+	streak := 1
+	if prev.err != nil && prev.link == link && prev.epoch == epoch {
+		streak = prev.streak + 1
+	}
+	return credFailure{
+		err:      err,
+		link:     link,
+		streak:   streak,
+		failedAt: now,
+		retryAt:  now.Add(credRetryDelay(streak)),
+		epoch:    epoch,
+		network:  network,
+	}
 }
 
 const (
@@ -209,6 +322,8 @@ func expireCredsLocked(cache *StreamCredentialsCache) time.Duration {
 		lived = time.Since(cache.creds.FetchedAt).Round(time.Second)
 	}
 	cache.creds.ExpiresAt = time.Now().Add(-time.Second)
+	// A refused credential is not kept for want of a successor either.
+	cache.creds.ValidUntil = time.Time{}
 	return lived
 }
 
@@ -306,6 +421,9 @@ func cacheMissReason(prev TurnCredentials, link string, now time.Time) string {
 	if prev.Link != link {
 		return fmt.Sprintf("cached creds are for another link (lived %v)", lived)
 	}
+	if now.Before(prev.ValidUntil) {
+		return fmt.Sprintf("previous creds lived %v, due for a successor (good for %v more)", lived, prev.ValidUntil.Sub(now).Round(time.Second))
+	}
 	return fmt.Sprintf("previous creds lived %v (expired %v ago)", lived, now.Sub(prev.ExpiresAt).Round(time.Second))
 }
 
@@ -318,10 +436,11 @@ type getCredsFunc func(context.Context, string, int) (string, string, []string, 
 
 // getCredsCached checks cache, then calls fn directly. The per-slot cache.mutex
 // serialises concurrent misses for the same slot (single-flight: the first
-// caller fetches, the rest get a cache hit), and vkSemaphore bounds VK API
-// concurrency across slots — taken here, on a miss and under the slot's lock,
-// and nowhere else (see below). Uses the TTL returned by the fetch function to
-// set ExpiresAt, capped at defaultCycleSecs.
+// caller fetches, the rest get a cache hit — or, if the fetch failed, its
+// failure until the slot's next trip is due: credFailure), and vkSemaphore
+// bounds VK API concurrency across slots — taken here, on a miss and under the
+// slot's lock, and nowhere else (see below). Uses the TTL returned by the fetch
+// function to set ExpiresAt, capped at defaultCycleSecs.
 func getCredsCached(ctx context.Context, link string, streamID int, fn fetchFunc) (string, string, []string, error) {
 	cache := getStreamCache(streamID)
 	cacheID := getCacheID(streamID)
@@ -340,6 +459,12 @@ func getCredsCached(ctx context.Context, link string, streamID int, fn fetchFunc
 	// stream (field log 23.10: eight).
 	if ctx.Err() != nil {
 		return "", "", nil, ctx.Err()
+	}
+	// The group's last fetch failed and its next trip is not due: this worker
+	// gets that failure back rather than making a trip of its own, most of all
+	// a worker that waited on the lock above for that very fetch (credFailure).
+	if cache.failure.holds(link, time.Now()) {
+		return "", "", nil, cache.failure.handOut(true)
 	}
 
 	// Named by its group: streamID is groupID*streamsPerCred (fetchCreds) — the
@@ -371,30 +496,40 @@ func getCredsCached(ctx context.Context, link string, streamID int, fn fetchFunc
 		<-vkSemaphore
 		return "", "", nil, ctx.Err()
 	}
+	epoch, network := credFailureEpoch.Load(), currentNetworkStamp()
 	user, pass, addrs, lifetimeSecs, err := fn(ctx, link)
 	<-vkSemaphore
 	if err != nil {
-		return "", "", nil, err
-	}
-
-	// Compute ExpiresAt from the real API lifetime, else from the expiry VK
-	// stamps into the username; fall back to credentialLifetime.
-	expiry := time.Now().Add(credentialLifetime - cacheSafetyMargin)
-	if lifetimeSecs > int(cacheSafetyMargin.Seconds()) {
-		d := time.Duration(lifetimeSecs)*time.Second - cacheSafetyMargin
-		if d > time.Duration(defaultCycleSecs)*time.Second {
-			d = time.Duration(defaultCycleSecs) * time.Second
+		now := time.Now()
+		// A successor our server could not give: the credential in hand is
+		// served on until its end (keepCredsOnFailure), and nothing failed as
+		// far as the group's workers are concerned.
+		if next, ok := keepCredsOnFailure(cache.creds, link, err, cache.keptTries, now); ok {
+			cache.keptTries++
+			cache.creds.ExpiresAt = next
+			noteSlotCreds(cacheID, cache.creds)
+			saveTurnCreds(now)
+			turnLog("[Auth] Group %d: no successor for %s (%v) — keeping it, good for %v more; next try in %v",
+				cacheID, credsTag(cache.creds.Username), err,
+				cache.creds.ValidUntil.Sub(now).Round(time.Second), next.Sub(now).Round(time.Second))
+			return cache.creds.Username, cache.creds.Password, cache.creds.ServerAddrs, nil
 		}
-		expiry = time.Now().Add(d)
-	} else if until, ok := credentialExpiryFromUsername(user); ok {
-		expiry = credentialCacheExpiry(until, time.Now())
+		if !rememberCredFailure(ctx, err) {
+			return "", "", nil, err
+		}
+		cache.failure = nextCredFailure(cache.failure, err, link, epoch, network, now)
+		return "", "", nil, cache.failure.handOut(false)
 	}
+	cache.keptTries = 0
+	cache.failure = credFailure{}
 
+	expiry, valid := credsDeadlines(lifetimeSecs, user, time.Now())
 	cache.creds = TurnCredentials{
 		Username:    user,
 		Password:    pass,
 		ServerAddrs: addrs,
 		ExpiresAt:   expiry,
+		ValidUntil:  valid,
 		FetchedAt:   time.Now(),
 		Link:        link,
 	}
@@ -405,9 +540,79 @@ func getCredsCached(ctx context.Context, link string, streamID int, fn fetchFunc
 	// A lifetime, not a wall-clock time: Go on Android formats in UTC, while
 	// logcat stamps the line in local time, so "until 04:55" on a line stamped
 	// 06:56 read as creds that had expired two hours ago.
-	turnLog("[STREAM %d] Credentials %s cached for %v (cache=%d, api_ttl=%ds)",
-		streamID, credsTag(user), time.Until(cache.creds.ExpiresAt).Round(time.Second), cacheID, lifetimeSecs)
+	goodFor := ""
+	if !valid.IsZero() {
+		goodFor = fmt.Sprintf(", good for %v", time.Until(valid).Round(time.Second))
+	}
+	turnLog("[STREAM %d] Credentials %s cached for %v (cache=%d, api_ttl=%ds%s)",
+		streamID, credsTag(user), time.Until(cache.creds.ExpiresAt).Round(time.Second), cacheID, lifetimeSecs, goodFor)
 	return user, pass, addrs, nil
+}
+
+// credsRefreshAhead is how long before the end a source states a credential's
+// successor is fetched: our server's contract (2026-12-03) asks for 20–30
+// minutes before expires_at. The credential still serves the streams that
+// dialled with it until that end, and new ones while no successor can be had
+// (keepCredsOnFailure). var: tests shrink it.
+var credsRefreshAhead = 25 * time.Minute
+
+// credsDeadlines says when a credential just fetched is due for its successor
+// (the slot's ExpiresAt) and the end its source states (ValidUntil, zero when
+// it states none). A lifetime from the source — our server's expires_at less
+// the clock (parseServerCreds) — makes both: due credsRefreshAhead before the
+// end, or half way for one that lives less than twice that, never further than
+// defaultCycleSecs. VK states none (api_ttl=0s in every log line): the stamp in
+// the username decides, else credentialLifetime.
+func credsDeadlines(lifetimeSecs int, user string, now time.Time) (due, valid time.Time) {
+	if lifetimeSecs > int(cacheSafetyMargin.Seconds()) {
+		life := time.Duration(lifetimeSecs) * time.Second
+		valid = now.Add(life)
+		ahead := credsRefreshAhead
+		if life < 2*ahead {
+			ahead = life / 2
+		}
+		due = valid.Add(-ahead)
+		if cap := now.Add(time.Duration(defaultCycleSecs) * time.Second); due.After(cap) {
+			due = cap
+		}
+		return due, valid
+	}
+	if until, ok := credentialExpiryFromUsername(user); ok {
+		return credentialCacheExpiry(until, now), time.Time{}
+	}
+	return now.Add(credentialLifetime - cacheSafetyMargin), time.Time{}
+}
+
+// credsKeepBackoff is the wait before each next try for a successor while the
+// slot keeps serving a credential whose successor could not be had: doubling
+// from the first, then the last over and over.
+var credsKeepBackoff = []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute}
+
+// keepCredsOnFailure says whether prev, what the slot holds, is served once
+// more after the fetch for its successor failed with err, and until when the
+// slot holds it before it tries again (its new ExpiresAt); tries is how many
+// such failures came before this one.
+//
+// Only when our server had no credential for us (errServerCredsUnavailable:
+// 503, a throttle, no way through to it) and prev is good for more than
+// cacheSafetyMargin by the end the server stated. The contract: the old
+// credential works until its expires_at, the client retries with a backoff
+// meanwhile. A credential the relays refused (expireCredsLocked clears its
+// ValidUntil), one from VK (no ValidUntil), a session the server refuses (401),
+// a stop: the error stands.
+func keepCredsOnFailure(prev TurnCredentials, link string, err error, tries int, now time.Time) (time.Time, bool) {
+	if !errors.Is(err, errServerCredsUnavailable) || prev.Username == "" || prev.Link != link {
+		return time.Time{}, false
+	}
+	last := prev.ValidUntil.Add(-cacheSafetyMargin)
+	if !now.Before(last) {
+		return time.Time{}, false
+	}
+	next := now.Add(credsKeepBackoff[min(tries, len(credsKeepBackoff)-1)])
+	if next.After(last) {
+		next = last
+	}
+	return next, true
 }
 
 // credentialExpiryFromUsername reads the expiry VK's TURN REST service stamps

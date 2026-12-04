@@ -230,7 +230,9 @@ func runWorker(ctx context.Context, cfg WorkerGroupConfig, s *stream, stagger ti
 		// Fetch credentials via the shared cache. A cache hit is cheap (no VK
 		// call); on a miss the per-slot lock single-flights the fetch so the
 		// group's workers don't stampede VK, and the fetch takes vkSemaphore
-		// itself (getCredsCached).
+		// itself (getCredsCached). A failed fetch is single-flighted too: until
+		// the slot's next trip is due, the group's workers get its error back
+		// (credFailure).
 		user, pass, addrs, err := fetchCreds(ctx, cfg.Link, cfg.GroupID)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -252,7 +254,9 @@ func runWorker(ctx context.Context, cfg WorkerGroupConfig, s *stream, stagger ti
 			}
 
 			credFailStreak++
+			streak := credFailStreak
 			var wait time.Duration
+			var failed *slotFetchError
 			switch {
 			case errors.Is(err, errCaptchaUnsolved), errors.Is(err, errCaptchaLockout):
 				// Either this worker just lost the solve ladder, or another one did
@@ -271,15 +275,37 @@ func runWorker(ctx context.Context, cfg WorkerGroupConfig, s *stream, stagger ti
 				if wait < 5*time.Second {
 					wait = 5 * time.Second
 				}
+			case errors.As(err, &failed):
+				// Everything else (VK rate limit, HTTP failure, a transient 5xx, an
+				// error nobody has classified yet) is assumed recoverable, so the
+				// worker keeps retrying — on the backoff its slot keeps for the
+				// whole group, not on one of its own. With a streak per worker,
+				// every worker of the group went to VK for itself: the slot's lock
+				// single-flighted the fetch, but not its failure, so each worker
+				// that had waited on it made its own trip as soon as it got the
+				// lock. Pixel signed in to a VK account, 2026-12-03, ten streams in
+				// one group and an unclassified OK join error: 34 joins as the
+				// account in 30 s. Now the slot remembers the failure, the group
+				// waits for its next trip together, and the worker that gets the
+				// lock then makes it for all of them (credFailure).
+				streak, wait = failed.streak, time.Until(failed.retryAt)
 			default:
-				// Everything else (VK rate limit, HTTP failure, a transient 5xx) is
-				// assumed recoverable, so the worker keeps retrying — but on a
-				// backoff, not a fixed 30s forever.
+				// A failure the slot does not remember: a credential with no usable
+				// relay in it (fetchCreds' checks, after a cache hit), or a fetch
+				// that failed with no network, which came back in between. The
+				// worker's own backoff, as before.
 				wait = credRetryDelay(credFailStreak)
 			}
 
-			turnErrorLog("[WORKER %d] Credential error (streak %d, captcha %d/%d): %v — retry in %v",
-				s.id, credFailStreak, captchaFailureStreak(), maxCaptchaFailStreak, err, wait.Round(time.Second))
+			if failed != nil && failed.shared {
+				// Not an error of this worker's: the group's fetch has said it
+				// already, at error level.
+				turnLog("[WORKER %d] Credential error of the group's fetch %v ago (streak %d) — retry in %v",
+					s.id, time.Since(failed.failedAt).Round(time.Second), streak, wait.Round(time.Second))
+			} else {
+				turnErrorLog("[WORKER %d] Credential error (streak %d, captcha %d/%d): %v — retry in %v",
+					s.id, streak, captchaFailureStreak(), maxCaptchaFailStreak, err, wait.Round(time.Second))
+			}
 			select {
 			case <-time.After(wait):
 			case <-ctx.Done():
@@ -634,15 +660,22 @@ const (
 	// (see captchaFailureStreak); each failure also widens the global lockout, so
 	// the five attempts stretch over ~15 minutes instead of hammering the user.
 	maxCaptchaFailStreak = 5
-	// credRetryBase is the first backoff after a failed credential fetch, and
-	// credRetryMax caps the exponential growth.
-	credRetryBase = 30 * time.Second
-	credRetryMax  = 5 * time.Minute
+)
+
+// credRetryBase is the first backoff after a failed credential fetch,
+// credRetryMax caps the exponential growth, and up to credRetryJitter is added
+// on top. Variables only so the tests can shrink them.
+var (
+	credRetryBase   = 30 * time.Second
+	credRetryMax    = 5 * time.Minute
+	credRetryJitter = 5 * time.Second
 )
 
 // credRetryDelay returns the jittered backoff before retrying a credential fetch
 // that failed for a recoverable reason: 30s, 1m, 2m, 4m, then 5m. A flat 30s
-// forever kept a permanently broken group hitting VK 120 times an hour.
+// forever kept a permanently broken group hitting VK 120 times an hour. It is
+// the slot's backoff, shared by the group's workers (credFailure), not each
+// worker's own.
 func credRetryDelay(streak int) time.Duration {
 	if streak < 1 {
 		streak = 1
@@ -651,14 +684,19 @@ func credRetryDelay(streak int) time.Duration {
 	if d > credRetryMax {
 		d = credRetryMax
 	}
-	return d + time.Duration(rand.Intn(5000))*time.Millisecond
+	if credRetryJitter > 0 {
+		d += time.Duration(rand.Int63n(int64(credRetryJitter)))
+	}
+	return d
 }
 
 // isTerminalCredError reports whether a credential failure is one that no retry
 // can fix: the VK call has ended or the join link is invalid (CALL_UNAVAILABLE),
-// or the call refuses anonymous joins (CALL_REQUIRES_AUTH).
+// the call refuses anonymous joins (CALL_REQUIRES_AUTH), or our server will not
+// serve the app's session — its subscription ran out mid-session
+// (SERVER_CREDS_UNAUTHORIZED).
 func isTerminalCredError(err error) bool {
-	return isCallUnavailable(err) || errors.Is(err, errCallRequiresAuth)
+	return isCallUnavailable(err) || errors.Is(err, errCallRequiresAuth) || errors.Is(err, errServerCredsUnauthorized)
 }
 
 // reconnectDelay returns the backoff before a worker's next connect attempt.

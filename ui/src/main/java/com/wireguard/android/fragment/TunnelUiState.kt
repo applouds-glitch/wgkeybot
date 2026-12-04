@@ -43,6 +43,12 @@ enum class TunnelFailure {
     /** The solve ladder lost its budget of attempts — the captcha gate is shut. */
     CaptchaUnsolved,
 
+    /**
+     * Our server will not hand this app's session credentials (the user takes
+     * them from it, CredentialSource): the subscription ran out, or the session.
+     */
+    ServerRefused,
+
     /** Credentials could not be obtained, for a reason we cannot narrow further. */
     Credentials;
 
@@ -56,6 +62,7 @@ enum class TunnelFailure {
         fun fromTurnReason(reason: String): TunnelFailure? {
             val r = reason.uppercase()
             return when {
+                r.contains("SERVER_CREDS_UNAUTHORIZED") -> ServerRefused
                 r.contains("CALL_REQUIRES_AUTH") -> CallRequiresAuth
                 r.contains("CALL_UNAVAILABLE") -> CallUnavailable
                 r.contains("CAPTCHA") -> CaptchaUnsolved

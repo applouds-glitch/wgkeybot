@@ -179,6 +179,7 @@ func wgTurnOn(interfaceName string, tunFd int32, settings string) int32 {
 	keepaliveSender := installWireGuardKeepaliveSender(sendWireGuardKeepalive)
 	sendWireGuardKeepalive()
 	tunnelHandles[i] = TunnelHandle{device: device, uapi: uapi, tag: tag, keepaliveSender: keepaliveSender, conflict: thinned.watch}
+	noteTunnelUp(true)
 	return i
 }
 
@@ -189,6 +190,9 @@ func wgTurnOff(tunnelHandle int32) {
 		return
 	}
 	delete(tunnelHandles, tunnelHandle)
+	if len(tunnelHandles) == 0 {
+		noteTunnelUp(false)
+	}
 	clearWireGuardKeepaliveSender(handle.keepaliveSender)
 	clearActivePeerConflict(handle.conflict)
 	if handle.uapi != nil {

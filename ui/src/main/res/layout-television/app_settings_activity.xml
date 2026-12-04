@@ -258,11 +258,26 @@
 
                     <TextView
                         style="@style/Widget.WGKeyBot.Tv.PaneTitle"
-                        android:text="@string/wgk_vk_account_label" />
+                        android:text="@string/wgk_vk_access_title" />
 
                     <TextView
                         style="@style/Widget.WGKeyBot.Tv.PaneHelp"
                         android:text="@string/wgk_tv_pane_vk_account_help" />
+
+                    <!-- Where access to VK calls comes from (CredentialSource), then
+                         the VK account itself, shown with the first choice only. -->
+                    <include
+                        android:id="@+id/wgk_vk_source_account"
+                        layout="@layout/view_wgk_settings_choice_row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/wgk_tv_pane_block_gap_halo" />
+
+                    <include
+                        android:id="@+id/wgk_vk_source_server"
+                        layout="@layout/view_wgk_settings_choice_row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content" />
 
                     <include
                         android:id="@+id/wgk_vk_account_row"

@@ -42,7 +42,8 @@ default: $(DESTDIR)/libwg-go.so
 # certs/ is in the list because vk_certs.go //go:embed's it: a rotated root CA is
 # as much a source change as any .go file, and it would have been just as silent.
 # The patterns go two levels deep because the tree is nested (srtpwrap/ is a
-# package of its own, hostshim/android/ holds the host-build headers).
+# package of its own, hostshim/android/ holds the host-build headers), and
+# three for Go: the vendored DNS-tunnel client has dnstun/client/handlers/.
 #
 # out/ and build/ are filtered back out: they are the default DESTDIR/BUILDDIR,
 # and `-buildmode c-shared` writes a generated libwg-go.h next to the .so, so
@@ -50,7 +51,7 @@ default: $(DESTDIR)/libwg-go.so
 # Spelled with $(wildcard)/$(filter-out) rather than `find` so the rule does not
 # depend on a shell — NDK builds run this Makefile on Windows too.
 GO_SOURCES := $(filter-out out/% build/%, $(wildcard \
-	*.go */*.go */*/*.go \
+	*.go */*.go */*/*.go */*/*/*.go \
 	*.c *.h */*.c */*.h */*/*.c */*/*.h \
 	certs/*)) \
 	go.mod $(wildcard go.sum) Makefile ../CMakeLists.txt

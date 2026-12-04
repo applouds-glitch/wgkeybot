@@ -1829,6 +1829,9 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	// path, and each such exit arms the lockout. Resetting before the cancel let
 	// a dying session hand its lockout to the session starting here.
 	resetCaptchaLockout()
+	// Nor does a fetch that failed in the session before hold this one's
+	// pre-fetch back (credFailure): each start asks VK.
+	forgetCredFailures()
 
 	// ── Credential mode setup ─────────────────────────────────────────────────
 	turnLog("[PROXY] VK Link credential mode")
@@ -1842,8 +1845,20 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	// byte back over any connection since it began.
 	vkHeardAtStart := vkConnsHeard.Load()
 	var credsObtained atomic.Bool
+	// Where the credentials come from (wgSetCredsSource): VK — anonymously, then
+	// as the signed-in account — or our server, which mints them from accounts
+	// of its own (server_creds.go). credsAccount keys the creds store, so the
+	// two never serve each other's credentials.
+	fetch := fetchVkCreds
+	credsAccount := vkAccountKey(vkAccountCookieHeader())
+	src, fromServer := serverCredsSource()
+	if fromServer {
+		fetch = fetchServerCreds
+		credsAccount = serverCredsKey(src.token)
+		turnLog("[PROXY] Credentials from our server, not VK")
+	}
 	globalGetCreds = func(ctx context.Context, lk string, streamID int) (string, string, []string, error) {
-		u, p, a, err := getCredsCached(ctx, lk, streamID, fetchVkCreds)
+		u, p, a, err := getCredsCached(ctx, lk, streamID, fetch)
 		if err == nil {
 			credsObtained.Store(true)
 		}
@@ -1878,8 +1893,9 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	// The credentials an earlier process fetched for these links, for the slots
 	// that have none of their own: the process dies between sessions on some
 	// devices, the credential lives for hours (turn_creds_store.go). Only those
-	// of the VK sign-in the app named for this start (wgSetVkAccount).
-	loadTurnCreds(links, mode, vkAccountKey(vkAccountCookieHeader()), extraRelays, time.Now())
+	// of the source the app named for this start: its VK sign-in
+	// (wgSetVkAccount), or its session with our server (wgSetCredsSource).
+	loadTurnCreds(links, mode, credsAccount, extraRelays, time.Now())
 
 	// Peer and WRAP are said once here rather than on every stream session:
 	// they cannot change until the next start.
@@ -1927,6 +1943,8 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	var prefetchLockout int32  // set to 1 if any group hits the global lockout
 	var callUnavailable int32  // set to 1 if any group's call is dead/deleted/invalid link
 	var ownNetworkFails int32  // groups whose fetch found this network carrying nothing to VK
+	var serverRefused int32    // set to 1 if our server will not serve the app's session
+	var serverEmpty int32      // groups our server gave no credential this time
 	for i, lk := range links {
 		prefetchWg.Add(1)
 		go func(groupID int, link string) {
@@ -1934,7 +1952,13 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 			_, _, _, prefetchErr := fetchCreds(ctx, link, groupID)
 			if prefetchErr != nil {
 				if ctx.Err() == nil {
-					if errors.Is(prefetchErr, errVKAccountBanned) {
+					if errors.Is(prefetchErr, errServerCredsUnauthorized) {
+						atomic.StoreInt32(&serverRefused, 1)
+						turnErrorLog("[PROXY] Pre-fetch group %d: our server refuses the app's session — aborting", groupID)
+					} else if errors.Is(prefetchErr, errServerCredsUnavailable) {
+						atomic.AddInt32(&serverEmpty, 1)
+						turnErrorLog("[PROXY] Pre-fetch group %d: no credential from our server: %v", groupID, prefetchErr)
+					} else if errors.Is(prefetchErr, errVKAccountBanned) {
 						atomic.StoreInt32(&accountBanned, 1)
 						turnErrorLog("[PROXY] Pre-fetch group %d: VK says the signed-in account is deleted or banned — aborting", groupID)
 					} else if errors.Is(prefetchErr, errVKAccountRejected) {
@@ -1963,6 +1987,18 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 		}(i, lk)
 	}
 	prefetchWg.Wait()
+	if atomic.LoadInt32(&serverRefused) == 1 {
+		cancel()
+		return startServerCredsUnauthorized
+	}
+	// Nothing from the server for any group: the workers would ask it again for
+	// the whole startup window, and the app another stream count after that —
+	// a minute to learn what is known now.
+	if atomic.LoadInt32(&prefetchOk) == 0 && int(atomic.LoadInt32(&serverEmpty)) == len(links) && ctx.Err() == nil {
+		turnErrorLog("[PROXY] Our server gave no credential to any group — aborting startup")
+		cancel()
+		return startServerCredsUnavailable
+	}
 	if atomic.LoadInt32(&accountBanned) == 1 {
 		cancel()
 		return startVKAccountBanned
@@ -1996,6 +2032,14 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 		}
 	}
 
+	// A failed pre-fetch holds the workers back no more than it used to: the
+	// first of a group's workers fetches at once — the retry the pre-fetch's
+	// failure line promises, and the only chance of credentials before the
+	// startup timeout below — and its failure, not the pre-fetch's, starts the
+	// slot's backoff for the rest (credFailure). After a failed pre-fetch, one
+	// trip more per group, where there used to be one more per stream.
+	forgetCredFailures()
+
 	// ── Launch groups ─────────────────────────────────────────────────────────
 	_, okChan, done, err := StartTunnelGroups(ctx, packetLc, TunnelGroupsConfig{
 		Links:           links,
@@ -2021,6 +2065,12 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	turnMutex.Lock()
 	currentTurnDone = done
 	turnMutex.Unlock()
+
+	// Our server's credentials state their end: their successors are fetched
+	// ahead of it, not when the relays refuse them (server_creds.go).
+	if fromServer {
+		go renewServerCredsAhead(ctx, links, fetch)
+	}
 
 	// Startup timeout: if no stream proves its data plane within this window,
 	// the server is unreachable or the transport is being blocked. Bail out so

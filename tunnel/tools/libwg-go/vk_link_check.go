@@ -77,10 +77,25 @@ func (c vkAPIClient) rememberedDials() uint64 { return c.remembered.Load() }
 // newVKAPIClientDialing is newVKAPIClient with every connection dialled by the
 // dial dialFor makes for the client's own count: tls-client takes a custom dial
 // over its own dialer for all of them.
-func newVKAPIClientDialing(dialFor func(remembered *atomic.Uint64) func(ctx context.Context, network, addr string) (net.Conn, error)) (tlsclient.HttpClient, Profile, int, error) {
+func newVKAPIClientDialing(dialFor vkDialMaker) (tlsclient.HttpClient, Profile, int, error) {
+	profile, chromeMajor := vkSessionIdentity()
+	client, err := newVKClientAs(dialFor, chromeMajor)
+	if err != nil {
+		return nil, Profile{}, 0, err
+	}
+	return client, profile, chromeMajor, nil
+}
+
+// vkDialMaker makes the dial of one client, counting into remembered the
+// connections it made on addresses from memory (vkDialCounting).
+type vkDialMaker = func(remembered *atomic.Uint64) func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// newVKClientAs is the uTLS client of a browser claiming chromeMajor: its
+// ClientHello, dialled through dialFor. The caller pairs it with the headers of
+// the same identity (vkSessionIdentity, vkAccountIdentity).
+func newVKClientAs(dialFor vkDialMaker, chromeMajor int) (tlsclient.HttpClient, error) {
 	remembered := new(atomic.Uint64)
 	dial := dialFor(remembered)
-	profile, chromeMajor := vkSessionIdentity()
 	client, err := tlsclient.NewHttpClient(
 		tlsclient.NewNoopLogger(),
 		tlsclient.WithTimeoutSeconds(20),
@@ -96,9 +111,9 @@ func newVKAPIClientDialing(dialFor func(remembered *atomic.Uint64) func(ctx cont
 		tlsclient.WithTransportOptions(&tlsclient.TransportOptions{RootCAs: vkRootCAPool()}),
 	)
 	if err != nil {
-		return nil, Profile{}, 0, fmt.Errorf("failed to create tlsclient: %w", err)
+		return nil, fmt.Errorf("failed to create tlsclient: %w", err)
 	}
-	return vkAPIClient{HttpClient: client, remembered: remembered}, profile, chromeMajor, nil
+	return vkAPIClient{HttpClient: client, remembered: remembered}, nil
 }
 
 // linkCheckDial is the link check's dial: getCustomDialContext under

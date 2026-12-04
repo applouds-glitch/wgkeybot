@@ -27,6 +27,9 @@ package com.wireguard.android.turn
  *                build on a spare port of the same host, beside production
  *                (2026-11-12: a test build of the server ran on a spare port
  *                while the production port kept serving users)
+ *  - `api`     — `dnstun` sends the app's API requests (config import and
+ *                refresh) straight to the DNS tunnel, as when the direct one
+ *                cannot get through; read by util.DnsTunnelFallback, not here
  */
 data class BenchOverrides(
     val extraRelays: String? = null,

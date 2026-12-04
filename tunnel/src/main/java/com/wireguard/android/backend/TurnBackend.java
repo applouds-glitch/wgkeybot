@@ -353,9 +353,63 @@ public final class TurnBackend {
      * ("remixsid=…; p=…"), or "" when nobody is signed in. VK refuses anonymous
      * joins to calls since 2026-12-02; native then joins as this user
      * (vk_account.go). Set before every {@link #wgTurnProxyStart}; a session VK
-     * no longer accepts makes the start return -6.
+     * no longer accepts makes the start return -6. {@code userAgent}: the
+     * WebView's the user signed in with, which native presents on every request
+     * as this user; "" keeps the captcha persona's.
      */
-    public static native void wgSetVkAccount(String cookieHeader);
+    public static native void wgSetVkAccount(String cookieHeader, String userAgent);
+
+    /**
+     * Names where the next start's TURN credentials come from: {@code "server"}
+     * — our server's /api/v1/turn-creds, which mints them from VK accounts of its
+     * own (native server_creds.go) — with the app's access token and version
+     * (X-App-Version), or anything else for VK: the anonymous flow, then the
+     * account {@link #wgSetVkAccount} names. Set before every start; a start on
+     * the server's credentials returns -8 when the server refuses the session
+     * and -9 when it gave none.
+     */
+    public static native void wgSetCredsSource(String source, String accessToken, String appVersion);
+
+    /**
+     * The own VK call of the user signed in with {@code cookieHeader} from a
+     * WebView with {@code userAgent}, as {@link #wgSetVkAccount}
+     * (native vk_own_call.go): {@code knownLink}/{@code knownUser}, the call the
+     * app keeps, when it is that VK user's, otherwise a new one started with
+     * calls.start. Returns JSON {@code {status, link, user, created, message,
+     * reason}}. Like {@link #wgTurnCheckVKLink}, independent of the proxy and
+     * blocking for up to ~45 s: never on the main thread, and the library must
+     * be loaded (GoBackend) before the first call.
+     */
+    @Nullable
+    public static native String wgEnsureOwnVkCall(String cookieHeader, String userAgent, String knownLink, String knownUser);
+
+    /**
+     * GETs {@code url} from our API through the DNS tunnel (native
+     * dnstun_side.go): for a whitelist that leaves the phone nothing but the
+     * operator's resolvers. {@code configJson} is {@code {domains, key, method,
+     * resolvers, forward, ticket_file, transport, timeout_ms}}. Without domains
+     * the built-in server is taken (domain, key and method kept masked in
+     * dnstun/builtin.go), and the built-in resolvers always follow the given
+     * ones, which are the current network's DNS servers; ticket_file is a path in the app's
+     * private files where the TLS session tickets are kept, so that the first
+     * request after a restart resumes instead of a full handshake (about 3.4 KB
+     * less down the tunnel; omit it to keep them in memory only), and
+     * transport "udp", "tcp" (DNS over TCP to the resolvers) or, omitted,
+     * both at once, the first to get a session kept. {@code
+     * headersJson} is a JSON object of request headers (the API wants
+     * X-App-Version, and Authorization for a session), or "" for none.
+     * Returns JSON {@code {status, code, body, transport, reason, message}},
+     * reason being "config", "no_session" or "request"; neither the message
+     * nor the log names the URL, which may carry the config token. The tunnel
+     * is raised on demand and kept 30 s for a follow-up request. Blocking for
+     * up to timeout_ms, or ~3.5 minutes without it: never on the main thread,
+     * and the library must be loaded (GoBackend) before the first call.
+     */
+    @Nullable
+    public static native String wgDnsTunnelGet(String configJson, String url, String headersJson);
+
+    /** Takes the DNS tunnel down at once instead of after its 30 s grace. */
+    public static native void wgDnsTunnelClose();
 
     /**
      * The user has just unlocked the device: every native stream asks its relay

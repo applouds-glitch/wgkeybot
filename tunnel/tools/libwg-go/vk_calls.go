@@ -492,7 +492,22 @@ func vkCallsOKError(step string, resp map[string]interface{}) error {
 		strings.Contains(msg, "error.webrtc.auth.anonym_token.outdated")) {
 		return transientVKCallsf("%s: OK CDN error_code=%d: %s", step, int(code), msg)
 	}
+	if isOKCallGone(int(code), msg) {
+		return callUnavailablef("%s: VK call unavailable (OK CDN error_code=%d): %s", step, int(code), msg)
+	}
 	return fmt.Errorf("%s: OK CDN error_code=%d: %s", step, int(code), msg)
+}
+
+// isOKCallGone: OK's answer at the join to a link whose call no longer exists,
+// error_code 1107 EXTERNAL_API_ERROR around VK's "9000:Call not found". Seen
+// 2026-12-03 joining as the signed-in account: the own call started at 18:31
+// (calls.start) was gone by 01:23. Joined as an account, nothing before the join
+// can tell — messages.getCallPreview answers every link with 960 — so this is
+// the first word that the call is gone. Read as a generic error it was retried
+// by every worker of the group, two account joins a second, and the start never
+// returned the -4 that has the app start a new own call.
+func isOKCallGone(code int, msg string) bool {
+	return code == 1107 && (strings.Contains(msg, " 9000:") || strings.Contains(strings.ToLower(msg), "call not found"))
 }
 
 func extractVKCallsStr(resp map[string]interface{}, keys ...string) (string, error) {

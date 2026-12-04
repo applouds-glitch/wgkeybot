@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	fhttp "github.com/bogdanfinn/fhttp"
+	tlsclient "github.com/kiper292/tls-client"
 )
 
 const testVKCookie = "remixsid=sid; p=pp"
@@ -28,6 +29,8 @@ type vkAccountScript struct {
 	seen     []string
 	join     url.Values
 	login    url.Values
+	// agent — the User-Agent web_token was asked with.
+	agent string
 }
 
 func (s *vkAccountScript) client() scriptedHTTPClient {
@@ -46,6 +49,7 @@ func (s *vkAccountScript) client() scriptedHTTPClient {
 		}
 		if r.URL.Query().Get("act") == "web_token" {
 			method = "web_token"
+			s.agent = r.Header.Get("User-Agent")
 		}
 		s.seen = append(s.seen, method)
 
@@ -99,9 +103,90 @@ func (s *vkAccountScript) client() scriptedHTTPClient {
 
 func withVKAccount(t *testing.T, cookie string) {
 	t.Helper()
-	prev := vkAccountCookieHeader()
+	prev, prevUA := vkAccountCookieHeader(), vkAccountUserAgentValue()
 	setVKAccountCookie(cookie)
-	t.Cleanup(func() { setVKAccountCookie(prev) })
+	// No sign-in browser: the account path keeps the scripted session client.
+	setVKAccountUserAgent("")
+	t.Cleanup(func() {
+		setVKAccountCookie(prev)
+		setVKAccountUserAgent(prevUA)
+	})
+}
+
+const testWebViewUA = "Mozilla/5.0 (Linux; Android 16; Pixel 8 Build/BP2A.250605.031; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/142.0.7444.171 Mobile Safari/537.36"
+
+// 2026-12-02: the requests made as the user go out as the browser the user
+// signed in with — its User-Agent, on a client of its own — not as the
+// session's captcha persona, which the anonymous flow keeps.
+func TestFetchVkCredsAsTheSignInBrowser(t *testing.T) {
+	withVKAccount(t, testVKCookie)
+	setVKAccountUserAgent(testWebViewUA)
+	legacy := stubLegacyChain(t)
+	session, account := &vkAccountScript{t: t}, &vkAccountScript{t: t}
+	var asked string
+	prev := newVKAccountClient
+	newVKAccountClient = func(_ vkDialMaker, ua string) (tlsclient.HttpClient, Profile, int, error) {
+		asked = ua
+		p, major, ok := vkAccountIdentity(ua)
+		if !ok {
+			t.Fatalf("no identity for %q", ua)
+		}
+		return idleClosingClient{account.client()}, p, major, nil
+	}
+	t.Cleanup(func() { newVKAccountClient = prev })
+
+	persona := Profile{UserAgent: "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36"}
+	if _, _, _, _, err := fetchVkCredsVia(context.Background(), "join-id", session.client(), persona); err != nil {
+		t.Fatal(err)
+	}
+	if asked != testWebViewUA {
+		t.Fatalf("account client asked for %q", asked)
+	}
+	if account.agent != testWebViewUA {
+		t.Fatalf("web_token went out as %q", account.agent)
+	}
+	if account.join == nil || account.join.Get("joinLink") != "join-id" {
+		t.Fatalf("join form %v", account.join)
+	}
+	for _, m := range session.seen {
+		if m == "web_token" || m == "messages.getCallToken" {
+			t.Fatalf("the session client made the account's %s", m)
+		}
+	}
+	if n := legacy(); n != 0 {
+		t.Fatalf("legacy chain entered %d times", n)
+	}
+}
+
+// idleClosingClient is a scripted client the caller may close, as it closes the
+// account's own.
+type idleClosingClient struct{ scriptedHTTPClient }
+
+func (idleClosingClient) CloseIdleConnections() {}
+
+func TestVKAccountIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		ua    string
+		major int
+	}{
+		{"webview", testWebViewUA, 142},
+		{"padded", "  " + testWebViewUA + "\n", 142},
+		{"none", "", 0},
+		{"no chrome", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", 0},
+		{"header injection", "Mozilla/5.0 Chrome/142.0.0.0\r\nX-Evil: 1", 0},
+		{"too long", "Mozilla/5.0 Chrome/142.0.0.0 " + strings.Repeat("x", 600), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, major, ok := vkAccountIdentity(tc.ua)
+			if ok != (tc.major > 0) || major != tc.major {
+				t.Fatalf("got %d %v, want %d", major, ok, tc.major)
+			}
+			if ok && (p.UserAgent != strings.TrimSpace(tc.ua) || p.AcceptLanguage != vkRussianAcceptLanguage) {
+				t.Fatalf("profile %+v", p)
+			}
+		})
+	}
 }
 
 // 2026-12-02: anonymous joins refused (960) and a VK account signed in — the
@@ -180,6 +265,9 @@ func TestVKAccountRejection(t *testing.T) {
 		{"account banned", "calls.getSettings", `{"error":{"error_code":18,"error_msg":"User was deleted or banned"}}`, true, true, true},
 		{"VK busy", "messages.getCallToken", `{"error":{"error_code":10,"error_msg":"Internal server error"}}`, false, false, false},
 		{"OK refuses", "vchat.joinConversationByLink", `{"error_code":457,"error_msg":"UNAUTHORIZED_RESTRICTION"}`, false, false, false},
+		// 2026-12-03: the own call, started at 18:31, was gone by 01:23 — a dead
+		// call, not a failure to retry (isOKCallGone).
+		{"call gone", "vchat.joinConversationByLink", `{"error_code":1107,"error_msg":"EXTERNAL_API_ERROR : 9000:Call not found"}`, false, false, true},
 		{"no OK base", "messages.getCallToken", `{"response":{"token":"t","api_base_url":"http://api.okcdn.ru"}}`, false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

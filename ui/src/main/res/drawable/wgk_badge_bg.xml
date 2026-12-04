@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ~ A small label inside a card ("Recommended" on the VK access choice): the
+  ~ chip's tint, but no ripple, since the card around it is what takes the tap.
+  -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <corners android:radius="10dp" />
+    <solid android:color="@color/wgk_primary_12" />
+</shape>

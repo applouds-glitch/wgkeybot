@@ -75,3 +75,14 @@ const startVKAccountRejected int32 = -6
 // startVKAccountBanned: VK says the signed-in account is deleted or banned
 // (errVKAccountBanned). Like -6, except the app asks for another account.
 const startVKAccountBanned int32 = -7
+
+// startServerCredsUnauthorized: the user takes credentials from our server
+// (server_creds.go), and it will not serve the app's session — unknown, or its
+// subscription ran out (errServerCredsUnauthorized). No retry asks otherwise.
+const startServerCredsUnauthorized int32 = -8
+
+// startServerCredsUnavailable: credentials from our server, and it gave none to
+// any group: unreachable directly and through the DNS tunnel, or nothing ready
+// to hand out (errServerCredsUnavailable). The app says so instead of waiting
+// out the startup window and another stream count.
+const startServerCredsUnavailable int32 = -9

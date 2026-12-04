@@ -349,7 +349,19 @@ func fetchVkCredsVia(ctx context.Context, link string, client tlsclient.HttpClie
 			return "", "", nil, 0, vkErr
 		}
 		turnLog("[VK Auth] VK Calls: anonymous joins refused — joining as the signed-in VK account")
-		user, pass, addr, lifetime, err := getVKCredsViaAccount(ctx, link, cookie, client, profile)
+		// As the browser the user signed in with, not the session's persona
+		// (vkAccountIdentity).
+		accClient, accProfile := client, profile
+		if c, p, major, err := newVKAccountClient(vkDialCounting, vkAccountUserAgentValue()); err != nil {
+			turnLog("[VK Account] identity: %v — the session's serves", err)
+		} else if c != nil {
+			defer c.CloseIdleConnections()
+			accClient, accProfile = c, p
+			turnLog("[VK Account] identity: the sign-in browser, Chrome/%d (ClientHello + UA #%s)", major, vkUserAgentTag(p.UserAgent))
+		} else {
+			turnLog("[VK Account] identity: no sign-in browser named — the session's serves")
+		}
+		user, pass, addr, lifetime, err := getVKCredsViaAccount(ctx, link, cookie, accClient, accProfile)
 		if err != nil {
 			if ctx.Err() != nil {
 				return "", "", nil, 0, ctx.Err()

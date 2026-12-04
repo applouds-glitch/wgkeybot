@@ -109,6 +109,9 @@ type turnCredsFileSlot struct {
 	Relays    []string `json:"relays"`
 	FetchedMs int64    `json:"fetched_ms"` // Unix milliseconds
 	ExpiresMs int64    `json:"expires_ms"`
+	// ValidMs is TurnCredentials.ValidUntil, the end our server states; absent
+	// for VK's, which state none.
+	ValidMs int64 `json:"valid_ms,omitempty"`
 }
 
 // turnCredsMirror is the persisted view of the credential slots: what each
@@ -378,6 +381,13 @@ func storedSlotCreds(e turnCredsFileSlot, now time.Time) (TurnCredentials, bool)
 			expires = stamped
 		}
 	}
+	var valid time.Time
+	if e.ValidMs > 0 {
+		valid = time.UnixMilli(e.ValidMs)
+		if expires.After(valid) {
+			expires = valid
+		}
+	}
 	if !expires.After(now) {
 		return TurnCredentials{}, false
 	}
@@ -390,9 +400,18 @@ func storedSlotCreds(e turnCredsFileSlot, now time.Time) (TurnCredentials, bool)
 		Password:    e.Pass,
 		ServerAddrs: relays,
 		ExpiresAt:   expires,
+		ValidUntil:  valid,
 		FetchedAt:   fetched,
 		Link:        e.Link,
 	}, true
+}
+
+// validMs is ValidUntil as the file holds it: 0, left out, for none.
+func validMs(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
 }
 
 // otherSignIn names, for the log, the sign-in a file's credentials were fetched
@@ -424,6 +443,7 @@ func encodeTurnCreds(mode, account string, slots map[int]TurnCredentials, now ti
 			Relays:    append([]string{}, c.ServerAddrs...),
 			FetchedMs: c.FetchedAt.UnixMilli(),
 			ExpiresMs: c.ExpiresAt.UnixMilli(),
+			ValidMs:   validMs(c.ValidUntil),
 		})
 	}
 	sort.Slice(f.Slots, func(i, j int) bool { return f.Slots[i].Slot < f.Slots[j].Slot })

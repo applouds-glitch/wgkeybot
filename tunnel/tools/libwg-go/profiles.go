@@ -124,6 +124,10 @@ func chromeMajorFromUA(ua string) int {
 	return major
 }
 
+// vkRussianAcceptLanguage is the Accept-Language of a Chrome or WebView on a
+// phone set to Russian, English second.
+const vkRussianAcceptLanguage = "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7"
+
 // vkSessionIdentity returns the browser identity every phase of one VK session
 // presents, together with the Chrome major it claims. The major is what selects
 // the ClientHello (vkChromeClientProfile), so both come from here and can never
@@ -146,7 +150,7 @@ func vkSessionIdentity() (Profile, int) {
 		SecChUaMobile:   "?1",
 		SecChUaPlatform: `"Android"`,
 		Platform:        "Linux armv8l",
-		AcceptLanguage:  "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+		AcceptLanguage:  vkRussianAcceptLanguage,
 	}
 
 	m, ok := androidCaptchaProfile()

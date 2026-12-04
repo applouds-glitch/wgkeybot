@@ -3,7 +3,10 @@
 package com.wireguard.android.turn
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VkAccountTest {
@@ -42,5 +45,32 @@ class VkAccountTest {
         assertNull(VkAccount.cookieHeaderFrom(listOf("remixsid=DELETED"), listOf("p=xyz")))
         assertNull(VkAccount.cookieHeaderFrom(listOf("remixsid="), listOf("p=xyz")))
         assertNull(VkAccount.cookieHeaderFrom(listOf("remixsid=1_abc"), listOf("pp=xyz; px=1")))
+    }
+
+    @Test
+    fun `a sign-in is named without the cookies in the name`() {
+        val tag = VkAccount.signInTag("remixsid=1_abc; p=xyz")
+        assertEquals(16, tag.length)
+        assertTrue(tag.all { it in '0'..'9' || it in 'a'..'f' })
+        assertEquals(tag, VkAccount.signInTag("remixsid=1_abc; p=xyz"))
+        assertNotEquals(tag, VkAccount.signInTag("remixsid=1_abc; p=xyz2"))
+        assertFalse(tag.contains("abc") || tag.contains("xyz"))
+    }
+
+    // 2026-12-03: WebView 158 gave one process its UA without "Mobile" and the
+    // next one with it; the one kept stays until WebView or the system update.
+    @Test
+    fun `a kept WebView User-Agent is read again only after an update`() {
+        val reduced = "Mozilla/5.0 (Linux; Android 10; K; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/158.0.0.0 Mobile Safari/537.36"
+        assertFalse(VkAccount.userAgentStale(reduced, 158, "BP2A.250605.031"))
+        assertFalse(VkAccount.userAgentStale(reduced, null, null))
+        assertTrue(VkAccount.userAgentStale(reduced, 159, "BP2A.250605.031"))
+
+        val full = "Mozilla/5.0 (Linux; Android 16; Pixel 6a Build/BP2A.250605.031; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/158.0.7710.12 Mobile Safari/537.36"
+        assertFalse(VkAccount.userAgentStale(full, 158, "BP2A.250605.031"))
+        assertTrue(VkAccount.userAgentStale(full, 158, "BP3A.251005.004"))
+        assertFalse(VkAccount.userAgentStale(full, 158, null))
+
+        assertTrue(VkAccount.userAgentStale("Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/140.0", 158, null))
     }
 }

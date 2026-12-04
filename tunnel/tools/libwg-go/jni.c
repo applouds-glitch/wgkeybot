@@ -16,6 +16,7 @@
 
 struct go_string { const char *str; long n; };
 extern int wgTurnOn(struct go_string ifname, int tun_fd, struct go_string settings);
+extern void wgSetTunnelDns(const char *dns_servers);
 extern void wgTurnOff(int handle);
 extern int wgGetSocketV4(int handle);
 extern int wgGetSocketV6(int handle);
@@ -33,7 +34,11 @@ extern void wgTurnProxySetEconomy(int on);
 extern int wgPeerConflictSeconds(void);
 extern int wgTurnCheckVKLink(const char *link);
 extern void wgSetStateDir(const char *dir);
-extern void wgSetVkAccount(const char *cookie);
+extern void wgSetVkAccount(const char *cookie, const char *user_agent);
+extern void wgSetCredsSource(const char *source, const char *token, const char *app_version);
+extern char *wgEnsureOwnVkCall(const char *cookie, const char *user_agent, const char *known_link, const char *known_user);
+extern char *wgDnsTunnelGet(const char *config, const char *url, const char *headers);
+extern void wgDnsTunnelClose(void);
 extern int wgTetherStart(const char *bind_ip, int port, const char *dns_servers, const char *tunnel_addrs, const char *routing_dir, const char *direct_dns);
 extern void wgTetherStop(void);
 extern char *wgTetherStats(void);
@@ -681,14 +686,82 @@ JNIEXPORT void JNICALL Java_com_wireguard_android_backend_TurnBackend_wgSetState
 	free(dir_str);
 }
 
-JNIEXPORT void JNICALL Java_com_wireguard_android_backend_TurnBackend_wgSetVkAccount(JNIEnv *env, jclass c, jstring cookie)
+
+// A Java string as a C copy the caller frees, NULL for null: released at once,
+// because the call it is for can sit in Go for the better part of a minute.
+static char *dup_jstring(JNIEnv *env, jstring s)
 {
-	const char *cookie_jni = cookie ? (*env)->GetStringUTFChars(env, cookie, 0) : NULL;
-	char *cookie_str = cookie_jni ? strdup(cookie_jni) : NULL;
-	if (cookie_jni)
-		(*env)->ReleaseStringUTFChars(env, cookie, cookie_jni);
-	wgSetVkAccount(cookie_str ? cookie_str : "");
+	const char *s_jni = s ? (*env)->GetStringUTFChars(env, s, 0) : NULL;
+	char *copy = s_jni ? strdup(s_jni) : NULL;
+	if (s_jni)
+		(*env)->ReleaseStringUTFChars(env, s, s_jni);
+	return copy;
+}
+
+JNIEXPORT void JNICALL Java_com_wireguard_android_backend_TurnBackend_wgSetVkAccount(JNIEnv *env, jclass c, jstring cookie, jstring user_agent)
+{
+	char *cookie_str = dup_jstring(env, cookie);
+	char *ua_str = dup_jstring(env, user_agent);
+	wgSetVkAccount(cookie_str ? cookie_str : "", ua_str ? ua_str : "");
 	free(cookie_str);
+	free(ua_str);
+}
+
+JNIEXPORT void JNICALL Java_com_wireguard_android_backend_GoBackend_wgSetTunnelDns(JNIEnv *env, jclass c, jstring dns_servers)
+{
+	char *dns_str = dup_jstring(env, dns_servers);
+	wgSetTunnelDns(dns_str ? dns_str : "");
+	free(dns_str);
+}
+
+JNIEXPORT void JNICALL Java_com_wireguard_android_backend_TurnBackend_wgSetCredsSource(JNIEnv *env, jclass c, jstring source, jstring token, jstring app_version)
+{
+	char *source_str = dup_jstring(env, source);
+	char *token_str = dup_jstring(env, token);
+	char *version_str = dup_jstring(env, app_version);
+	wgSetCredsSource(source_str ? source_str : "", token_str ? token_str : "", version_str ? version_str : "");
+	free(source_str);
+	free(token_str);
+	free(version_str);
+}
+
+JNIEXPORT jstring JNICALL Java_com_wireguard_android_backend_TurnBackend_wgEnsureOwnVkCall(JNIEnv *env, jclass c, jstring cookie, jstring user_agent, jstring known_link, jstring known_user)
+{
+	char *cookie_str = dup_jstring(env, cookie);
+	char *ua_str = dup_jstring(env, user_agent);
+	char *link_str = dup_jstring(env, known_link);
+	char *user_str = dup_jstring(env, known_user);
+	char *result = wgEnsureOwnVkCall(cookie_str ? cookie_str : "", ua_str ? ua_str : "", link_str ? link_str : "", user_str ? user_str : "");
+	free(cookie_str);
+	free(ua_str);
+	free(link_str);
+	free(user_str);
+	if (!result)
+		return NULL;
+	jstring ret = (*env)->NewStringUTF(env, result);
+	free(result);
+	return ret;
+}
+
+JNIEXPORT jstring JNICALL Java_com_wireguard_android_backend_TurnBackend_wgDnsTunnelGet(JNIEnv *env, jclass c, jstring config, jstring url, jstring headers)
+{
+	char *config_str = dup_jstring(env, config);
+	char *url_str = dup_jstring(env, url);
+	char *headers_str = dup_jstring(env, headers);
+	char *result = wgDnsTunnelGet(config_str ? config_str : "", url_str ? url_str : "", headers_str ? headers_str : "");
+	free(config_str);
+	free(url_str);
+	free(headers_str);
+	if (!result)
+		return NULL;
+	jstring ret = (*env)->NewStringUTF(env, result);
+	free(result);
+	return ret;
+}
+
+JNIEXPORT void JNICALL Java_com_wireguard_android_backend_TurnBackend_wgDnsTunnelClose(JNIEnv *env, jclass c)
+{
+	wgDnsTunnelClose();
 }
 
 JNIEXPORT void JNICALL Java_com_wireguard_android_backend_TurnBackend_wgTurnProxyStop(JNIEnv *env, jclass c)

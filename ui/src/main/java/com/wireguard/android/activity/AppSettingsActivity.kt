@@ -54,6 +54,7 @@ import com.wireguard.android.turn.ConnectionMode
 import com.wireguard.android.turn.ExpertOverrides
 import com.wireguard.android.turn.ExpertSettings
 import com.wireguard.android.turn.TurnConfigProcessor
+import com.wireguard.android.turn.CredentialSource
 import com.wireguard.android.turn.VkAccount
 import com.wireguard.android.turn.VkLinks
 import com.wireguard.android.turn.RelayTransport
@@ -130,6 +131,7 @@ class AppSettingsActivity : AppCompatActivity() {
         observeConnectionModeOffer()
         bindRelayTransport()
         bindBatteryEconomy()
+        bindCredentialSource()
         bindVkAccount()
         bindAutoRefresh()
         bindTheme()
@@ -418,6 +420,44 @@ class AppSettingsActivity : AppCompatActivity() {
      * calls closed ([VkAccount]): signs in on VK's page, or out after asking.
      * On a TV the row has a section and a pane of its own.
      */
+    /**
+     * Where access to VK calls comes from ([CredentialSource]): the user's own VK
+     * account, recommended, or our server — the choice the main screen asked for
+     * once (VkAccessWizardFragment). Applies at the next connection. The VK
+     * account row below matters only with the first, and shows only with it.
+     */
+    private fun bindCredentialSource() {
+        binding.wgkVkSourceAccount.apply {
+            wgkChoiceTitle.setText(R.string.wgk_vk_source_account_value)
+            wgkChoiceDesc.setText(R.string.wgk_vk_source_account_desc)
+            wgkChoiceRoot.setOnClickListener { setCredentialSource(CredentialSource.Source.ACCOUNT) }
+        }
+        binding.wgkVkSourceServer.apply {
+            wgkChoiceTitle.setText(R.string.wgk_vk_source_server_value)
+            wgkChoiceDesc.setText(R.string.wgk_vk_source_server_desc)
+            wgkChoiceRoot.setOnClickListener { setCredentialSource(CredentialSource.Source.SERVER) }
+        }
+        renderCredentialSource()
+    }
+
+    private fun setCredentialSource(source: CredentialSource.Source) {
+        // A first choice made here counts as made: the main screen asks no more.
+        if (CredentialSource.chosen(this) == source) return
+        CredentialSource.choose(this, source)
+        renderCredentialSource()
+    }
+
+    private fun renderCredentialSource() {
+        // Before a choice the account is what a start uses, and what shows.
+        val source = CredentialSource.effective(this)
+        binding.wgkVkSourceAccount.select(source == CredentialSource.Source.ACCOUNT, R.color.wgk_primary)
+        binding.wgkVkSourceServer.select(source == CredentialSource.Source.SERVER, R.color.wgk_primary)
+        val account = source == CredentialSource.Source.ACCOUNT
+        binding.wgkVkAccountCard?.isVisible = account
+        binding.wgkVkAccountRow.root.isVisible = account
+        renderTvSections()
+    }
+
     private fun bindVkAccount() {
         val row = binding.wgkVkAccountRow
         val account = VkAccount.getInstance(this)
@@ -843,8 +883,8 @@ class AppSettingsActivity : AppCompatActivity() {
                 b.wgkChoiceStandard.root, b.wgkChoiceReserve.root),
             tvSection(b.wgkTvSectionTransport, b.wgkTvPaneTransport, R.string.wgk_relay_transport_title,
                 b.wgkTransportAuto.root, b.wgkTransportUdp.root, b.wgkTransportTcp.root),
-            tvSection(b.wgkTvSectionVkAccount, b.wgkTvPaneVkAccount, R.string.wgk_vk_account_label,
-                b.wgkVkAccountRow.root),
+            tvSection(b.wgkTvSectionVkAccount, b.wgkTvPaneVkAccount, R.string.wgk_vk_access_title,
+                b.wgkVkSourceAccount.root, b.wgkVkSourceServer.root, b.wgkVkAccountRow.root),
             tvSection(b.wgkTvSectionConfig, b.wgkTvPaneConfig, R.string.wgk_profile_name,
                 b.wgkAutoRefreshRow.root, b.wgkTvConfigRefreshRow?.root),
             tvSection(b.wgkTvSectionTheme, b.wgkTvPaneTheme, R.string.wgk_settings_section_appearance,
@@ -915,10 +955,11 @@ class AppSettingsActivity : AppCompatActivity() {
             // Not "TCP (Rostelecom)": the section row has room for a word.
             RelayTransport.Mode.TCP -> R.string.wgk_tv_value_tcp
         })
-        b.wgkTvSectionVkAccount?.wgkTvSectionValue?.setText(
-            if (VkAccount.getInstance(this).signedIn.value) R.string.wgk_tv_vk_account_in
-            else R.string.wgk_tv_vk_account_out
-        )
+        b.wgkTvSectionVkAccount?.wgkTvSectionValue?.setText(when {
+            CredentialSource.isServer(this) -> R.string.wgk_tv_vk_source_server
+            VkAccount.getInstance(this).signedIn.value -> R.string.wgk_tv_vk_account_in
+            else -> R.string.wgk_tv_vk_account_out
+        })
         b.wgkTvSectionConfig?.wgkTvSectionValue?.setText(
             if (AuthStore.getInstance(this).isAutoRefreshEnabled()) R.string.wgk_tv_config_auto
             else R.string.wgk_tv_config_manual

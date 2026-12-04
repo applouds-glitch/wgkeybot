@@ -152,6 +152,18 @@ class TunnelManager(
      */
     fun primaryTunnelOrNull(): ObservableTunnel? = tunnelMap[PRIMARY_TUNNEL_NAME] ?: lastUsedTunnel
 
+    /**
+     * Whether our WireGuard tunnel is up or being raised: the backend runs one —
+     * from the moment the VPN interface is established, through the handshake
+     * wait and the watchdog's rebuilds, while [ObservableTunnel.state] only turns
+     * UP at the end of the connect — or a connect is in flight. The API client
+     * never starts the DNS tunnel then (DnsTunnelFallback, 2026-12-03). Read
+     * without [stateMutex], from any thread: a transition running at that moment
+     * may be seen from either side.
+     */
+    suspend fun tunnelUpOrRising(): Boolean =
+        connectInFlight != null || withContext(Dispatchers.IO) { getBackend().runningTunnelNames }.isNotEmpty()
+
     suspend fun create(
         name: String,
         config: Config?,
@@ -945,8 +957,12 @@ class TunnelManager(
                                 tearDownForTurnFailure(
                                     tunnel.name,
                                     result.message,
-                                    if (result.code == TurnProxyManager.START_CALL_REQUIRES_AUTH) TunnelFailure.CallRequiresAuth
-                                    else TunnelFailure.CallUnavailable,
+                                    when (result.code) {
+                                        TurnProxyManager.START_CALL_REQUIRES_AUTH -> TunnelFailure.CallRequiresAuth
+                                        TurnProxyManager.START_SERVER_CREDS_UNAUTHORIZED -> TunnelFailure.ServerRefused
+                                        TurnProxyManager.START_SERVER_CREDS_UNAVAILABLE -> TunnelFailure.Credentials
+                                        else -> TunnelFailure.CallUnavailable
+                                    },
                                 )
                                 return@launch
                             }
@@ -1014,6 +1030,9 @@ class TunnelManager(
         // And the tile's or the widget's next tap opens the sign-in first.
         if (TunnelFailure.fromTurnReason(reason) == TunnelFailure.CallRequiresAuth)
             VkAccount.getInstance(context).setRequired(true)
+        // The user's own VK call has ended: the next start starts a new one (OwnVkCall).
+        if (TunnelFailure.fromTurnReason(reason) == TunnelFailure.CallUnavailable && getTurnProxyManager().startedOnOwnCall)
+            VkAccount.getInstance(context).forgetOwnCall()
         val activeName = getTurnProxyManager().activeTunnel
         if (activeName != null)
             getTurnProxyManager().appendLogLine(activeName, "TURN terminal failure ($reason) — disconnecting")

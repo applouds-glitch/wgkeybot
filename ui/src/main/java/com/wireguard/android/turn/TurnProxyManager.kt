@@ -12,6 +12,7 @@ import android.util.Log
 import com.wireguard.android.BuildConfig
 import com.wireguard.android.R
 import com.wireguard.android.backend.TurnBackend
+import com.wireguard.android.util.AuthStore
 import com.wireguard.android.util.ScreenStateMonitor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -86,6 +87,14 @@ class TurnProxyManager(private val context: Context) {
 
     @Volatile private var activeSettings: TurnSettings? = null
     @Volatile private var userInitiatedStop: Boolean = false
+
+    /**
+     * The running proxy joins the signed-in user's own VK call: a call that ends
+     * mid-session (TURN fatal CALL_UNAVAILABLE) is forgotten, and the next start
+     * starts a new one ([TunnelManager.onTurnFatal]).
+     */
+    @Volatile var startedOnOwnCall: Boolean = false
+        private set
 
     // Network tracking
     private val networkMonitor = PhysicalNetworkMonitor(context)
@@ -196,7 +205,7 @@ class TurnProxyManager(private val context: Context) {
         /** No TURN session for this tunnel, or a stop is under way: nothing to rebuild. */
         data object NotApplicable : Rebuild
 
-        /** A start code no retry can fix ([START_CALL_REQUIRES_AUTH], [START_CALL_UNAVAILABLE]). */
+        /** A start code no retry can fix ([START_CALL_REQUIRES_AUTH], [START_CALL_UNAVAILABLE], our server's). */
         data class Fatal(val code: Int, val message: String) : Rebuild
     }
 
@@ -297,6 +306,17 @@ class TurnProxyManager(private val context: Context) {
 
     private suspend fun startForTunnelInternal(tunnelName: String, settings: TurnSettings): Boolean =
         withContext(Dispatchers.IO) {
+            // Credentials from our server (CredentialSource): no VK account on this
+            // start — no own call, no sign-in, the config's links as they are.
+            val fromServer = CredentialSource.isServer(context)
+            // The signed-in VK user's own call (OwnVkCall), before the lock: a stop
+            // must not wait on VK. Without a sign-in, or with expert mode's own
+            // links standing in, there is nothing to do.
+            if (!fromServer && ExpertSettings.getInstance(context).vkLinksForStart() == null) OwnVkCall.ensure(context)
+            // The WebView's User-Agent for the requests made as the VK user, read on
+            // the main thread (VkAccount.userAgent): also before the lock.
+            val vkUserAgent = if (fromServer) null
+                else VkAccount.getInstance(context).let { if (it.cookieHeader() != null) it.userAgent(context) else null }
             operationMutex.lock()
             try {
                 if (!currentCoroutineContext().isActive) {
@@ -340,17 +360,35 @@ class TurnProxyManager(private val context: Context) {
                 val stability = ConnectionMode.isReserve(context) && ConnectionMode.isOffered(settings.peerType)
                 // Expert mode's own links, while it is on and has any, stand in
                 // for the config's on this start — for the start only, so the
-                // bot's next config refresh changes nothing here. Counted, never
+                // bot's next config refresh changes nothing here. Without them,
+                // the signed-in VK user's own call does (OwnVkCall). Counted, never
                 // printed: the journal is exported, and a join link admits anyone.
+                val vkAccount = VkAccount.getInstance(context)
                 val ownLinks = ExpertSettings.getInstance(context).vkLinksForStart()
-                val configuredVkLink = ownLinks?.joinToString(",") ?: settings.vkLink
+                var ownCall = if (ownLinks == null && !fromServer) vkAccount.ownCallOfCurrentSignIn() else null
+                fun linkFor(call: VkAccount.OwnCall?): String = ownLinks?.joinToString(",") ?: call?.link ?: settings.vkLink
+                fun stabilityLink(link: String): String =
+                    if (stability) VkLinks.split(link).firstOrNull() ?: link else link
+                var configuredVkLink = linkFor(ownCall)
                 if (ownLinks != null) {
                     Log.i(TAG, "Expert mode: ${ownLinks.size} own VK link(s) stand in for the ${VkLinks.split(settings.vkLink).size} from the config")
+                } else if (ownCall != null) {
+                    Log.i(TAG, "VK link: the own call of the signed-in VK account stands in for the ${VkLinks.split(settings.vkLink).size} from the config")
                 }
-                val effectiveVkLink = if (stability) {
-                    VkLinks.split(configuredVkLink).firstOrNull() ?: configuredVkLink
-                } else {
-                    configuredVkLink
+                var effectiveVkLink = stabilityLink(configuredVkLink)
+                // The own call ended (VK: CALL_UNAVAILABLE): a new one, once a start.
+                var renewedOwnCall = false
+                suspend fun renewOwnCall(): Boolean {
+                    if (ownCall == null || renewedOwnCall) return false
+                    renewedOwnCall = true
+                    Log.w(TAG, "The own VK call has ended — starting a new one")
+                    appendLogLine(tunnelName, "Own VK call has ended — starting a new one")
+                    vkAccount.forgetOwnCall()
+                    OwnVkCall.ensure(context)
+                    ownCall = vkAccount.ownCallOfCurrentSignIn()
+                    configuredVkLink = linkFor(ownCall)
+                    effectiveVkLink = stabilityLink(configuredVkLink)
+                    return ownCall != null
                 }
                 val effectivePeerType = if (stability) "proxy_v2" else settings.peerType
                 val effectiveWrapKey = if (stability) "" else settings.wrapKey
@@ -404,10 +442,18 @@ class TurnProxyManager(private val context: Context) {
                     pushEconomy()
                     // The VK session for when VK refuses anonymous joins (VkAccount);
                     // set every start, so a sign-in or sign-out applies at the next.
-                    val vkAccount = VkAccount.getInstance(context)
-                    val vkCookie = vkAccount.cookieHeader().orEmpty()
-                    TurnBackend.wgSetVkAccount(vkCookie)
-                    ret = TurnBackend.wgTurnProxyStart(
+                    // None when the credentials come from our server: that start
+                    // does not go to VK as anyone.
+                    val vkCookie = if (fromServer) "" else vkAccount.cookieHeader().orEmpty()
+                    TurnBackend.wgSetVkAccount(vkCookie, if (vkCookie.isEmpty()) "" else vkUserAgent.orEmpty())
+                    // And where the credentials come from, with the app's session
+                    // for our server (its /api/v1/turn-creds checks the subscription).
+                    TurnBackend.wgSetCredsSource(
+                        CredentialSource.nativeName(if (fromServer) CredentialSource.Source.SERVER else CredentialSource.Source.ACCOUNT),
+                        if (fromServer) AuthStore.getInstance(context).getAccessToken().orEmpty() else "",
+                        BuildConfig.VERSION_NAME.substringBefore("-"),
+                    )
+                    fun startProxy() = TurnBackend.wgTurnProxyStart(
                         peer, effectiveVkLink, settings.mode, streams,
                         if (settings.useUdp) 1 else 0,
                         listenAddr,
@@ -419,6 +465,25 @@ class TurnProxyManager(private val context: Context) {
                         effectiveWrapKey,
                         extraRelays
                     )
+                    ret = startProxy()
+                    if (ret == START_CALL_UNAVAILABLE && renewOwnCall()) {
+                        TurnBackend.wgTurnProxyStop()
+                        delay(100)
+                        ret = startProxy()
+                    }
+
+                    if (ret == START_SERVER_CREDS_UNAUTHORIZED || ret == START_SERVER_CREDS_UNAVAILABLE) {
+                        // Our server refused the app's session, or had nothing to give:
+                        // no stream count changes either. The text names the way out,
+                        // the user's own VK account in Settings among it.
+                        val msg = context.getString(
+                            if (ret == START_SERVER_CREDS_UNAUTHORIZED) R.string.turn_server_creds_refused
+                            else R.string.turn_server_creds_unavailable
+                        )
+                        Log.e(TAG, "TURN: $msg")
+                        appendLogLine(tunnelName, msg)
+                        throw TurnStartFatal(ret, msg)
+                    }
 
                     if (ret == START_VK_ACCOUNT_BANNED) {
                         // VK says the account itself is deleted, blocked or frozen:
@@ -495,8 +560,10 @@ class TurnProxyManager(private val context: Context) {
                             return@withContext false
                         }
                         instance.running = true
+                        startedOnOwnCall = ownCall != null
                         // Through without an account: VK takes anonymous joins again.
-                        if (vkCookie.isEmpty()) vkAccount.setRequired(false)
+                        // Not a word on that from a start on our server's credentials.
+                        if (vkCookie.isEmpty() && !fromServer) vkAccount.setRequired(false)
                         val streamInfo = if (attempt > 0) " (via fallback $streamsToTry streams)" else ""
                         val msg = "TURN started for tunnel \"$tunnelName\" listening on $listenAddr$streamInfo"
                         Log.d(TAG, msg)
@@ -663,6 +730,19 @@ class TurnProxyManager(private val context: Context) {
 
         /** wgTurnProxyStart: VK says the signed-in account is deleted or banned (start_outcome.go). */
         const val START_VK_ACCOUNT_BANNED = -7
+
+        /**
+         * wgTurnProxyStart: the credentials come from our server ([CredentialSource]),
+         * and it will not serve the app's session — unknown, or the subscription ran
+         * out (start_outcome.go).
+         */
+        const val START_SERVER_CREDS_UNAUTHORIZED = -8
+
+        /**
+         * wgTurnProxyStart: the credentials come from our server, and it gave none:
+         * unreachable directly and through the DNS tunnel, or none ready (start_outcome.go).
+         */
+        const val START_SERVER_CREDS_UNAVAILABLE = -9
     }
 }
 
