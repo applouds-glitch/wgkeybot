@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.wireguard.android.BuildConfig
 import java.time.Instant
 
 class AuthStore private constructor(context: Context) {
@@ -40,6 +41,7 @@ class AuthStore private constructor(context: Context) {
             .putString(KEY_EXPIRES_AT, expiresAt)
             .putString(KEY_LAST_CONFIG_HASH, configHash)
             .putLong(KEY_LAST_REFRESH, System.currentTimeMillis())
+            .putInt(KEY_FETCHED_BY_VERSION, BuildConfig.VERSION_CODE)
             .apply()
 
     fun hasAuth(): Boolean = getAccessToken() != null
@@ -57,7 +59,16 @@ class AuthStore private constructor(context: Context) {
     fun setAutoRefreshEnabled(enabled: Boolean) = prefs.edit().putBoolean(KEY_AUTO_REFRESH, enabled).apply()
 
     fun getLastRefreshTime(): Long = prefs.getLong(KEY_LAST_REFRESH, 0L)
-    fun saveLastRefreshTime() = prefs.edit().putLong(KEY_LAST_REFRESH, System.currentTimeMillis()).apply()
+
+    /** The config fetched just now, by this version of the app (AutoRefreshPolicy). */
+    fun saveRefreshed() = prefs.edit()
+        .putLong(KEY_LAST_REFRESH, System.currentTimeMillis())
+        .putInt(KEY_FETCHED_BY_VERSION, BuildConfig.VERSION_CODE)
+        .apply()
+
+    /** The version code of the app that fetched the config last; null before 2026-12-05, which kept none. */
+    fun getConfigFetchedByVersion(): Int? =
+        if (prefs.contains(KEY_FETCHED_BY_VERSION)) prefs.getInt(KEY_FETCHED_BY_VERSION, 0) else null
 
     /** SHA-256 of the last applied server config; used to skip needless reconnects. */
     fun getLastConfigHash(): String? = prefs.getString(KEY_LAST_CONFIG_HASH, null)
@@ -87,6 +98,7 @@ class AuthStore private constructor(context: Context) {
         private const val KEY_EXPIRES_AT = "subscription_expires_at"
         private const val KEY_AUTO_REFRESH = "auto_refresh_enabled"
         private const val KEY_LAST_REFRESH = "last_refresh_time"
+        private const val KEY_FETCHED_BY_VERSION = "config_fetched_by_version"
         private const val KEY_LAST_CONFIG_HASH = "last_config_hash"
         private const val KEY_THEME = "theme_mode"
         private const val KEY_SPLIT_WIZARD_SHOWN = "split_wizard_shown"

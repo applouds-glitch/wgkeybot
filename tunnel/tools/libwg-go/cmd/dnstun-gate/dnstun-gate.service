@@ -1,0 +1,18 @@
+[Unit]
+Description=dnstun-gate: the app's reserve connection from the DNS tunnel to the TURN proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/dnstun-gate -listen 0.0.0.0:56100 -ports 56000
+Restart=always
+RestartSec=2
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

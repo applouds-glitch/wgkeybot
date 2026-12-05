@@ -11,9 +11,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.util.Log
 import com.wireguard.android.Application
-import com.wireguard.android.BuildConfig
 import com.wireguard.android.backend.TurnBackend
-import com.wireguard.android.turn.BenchOverrides
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -23,7 +21,8 @@ import java.net.InetAddress
 
 /**
  * Our API through the DNS tunnel (native dnstun_side.go), for [ApiClient] when
- * the direct request cannot get through.
+ * neither direct request — the API's address, its mirror ([ApiRoute]) — gets
+ * through.
  *
  * WHY. Under the RTK whitelist on 2026-11-11 the config API reset TLS while the
  * VK relays still worked, so a user whose config had to be fetched again had
@@ -68,8 +67,8 @@ object DnsTunnelFallback {
     class TunnelFailedException(failure: Result.Failed) :
         IOException("DNS tunnel failed (${failure.reason ?: "app"}): ${failure.message ?: ""}")
 
-    /** The debug override skipped the direct request ([skipDirect]). */
-    class DirectSkippedException : IOException("direct request skipped (debug api=dnstun)")
+    /** The debug override (`api=dnstun`, [ApiRoute.Override.DNSTUN]) skipped the direct requests. */
+    class DirectSkippedException : IOException("direct requests skipped (debug api=dnstun)")
 
     /**
      * Whether a failed direct request is worth the tunnel: any [IOException] —
@@ -115,23 +114,6 @@ object DnsTunnelFallback {
         if (obj.optString("status") != "ok" || !obj.has("code"))
             return Result.Failed(obj.optString("reason").ifEmpty { null }, obj.optString("message").ifEmpty { null })
         return Result.Ok(obj.optInt("code"), obj.optString("body"), obj.optString("transport").ifEmpty { null })
-    }
-
-    /**
-     * Debug builds: `api=dnstun` in `files/ab.txt` (see turn.BenchOverrides)
-     * skips the direct request, so the tunnel path can be checked on a network
-     * that reaches the API. Not while our tunnel is up: [ApiClient] asks
-     * [ourTunnelUp] first and goes direct then.
-     */
-    fun skipDirect(lines: List<String>): Boolean = lines.any { line ->
-        val parts = line.split('=', limit = 2)
-        parts.size == 2 && parts[0].trim() == "api" && parts[1].trim() == "dnstun"
-    }
-
-    fun skipDirect(context: Context): Boolean {
-        if (!BuildConfig.DEBUG) return false
-        val file = File(context.filesDir, BenchOverrides.FILE_NAME)
-        return file.isFile && skipDirect(runCatching { file.readLines() }.getOrDefault(emptyList()))
     }
 
     /**

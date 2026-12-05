@@ -465,9 +465,11 @@
     <string name="wgk_action_split_tunneling">Раздельное туннелирование</string>
     <string name="wgk_connection_mode_title">Режим соединения</string>
     <string name="wgk_connection_mode_standard_value">Основной</string>
-    <string name="wgk_connection_mode_reserve_value">Резервный</string>
+    <string name="wgk_connection_mode_compatible_value">Совместимый</string>
+    <string name="wgk_connection_mode_dns_value">Резервный</string>
     <string name="wgk_connection_mode_standard_desc">Быстрее, рекомендуется</string>
-    <string name="wgk_connection_mode_reserve_desc">Медленнее. Включите, если основной не работает</string>
+    <string name="wgk_connection_mode_compatible_desc">Медленнее. Включите, если основной не работает</string>
+    <string name="wgk_connection_mode_dns_desc">Через DNS, без VK. Скорость — только чтобы остаться на связи: сообщения, без видео. В сетях Ростелекома и Yota скорее всего не заработает</string>
     <string name="wgk_relay_transport_title">Транспорт до релеев</string>
     <string name="wgk_relay_transport_auto_value">Авто</string>
     <string name="wgk_relay_transport_auto_desc">UDP, а в мобильной сети Ростелекома TCP</string>
@@ -788,6 +790,15 @@
     <string name="wgk_vk_auth_use_server">Через наш сервер</string>
     <string name="turn_server_creds_refused">Наш сервер не выдал доступ к звонкам VK: подписка истекла или вход в приложение устарел. Обновите конфигурацию или выберите свой аккаунт VK в настройках.</string>
     <string name="turn_server_creds_unavailable">Наш сервер сейчас не выдаёт доступ к звонкам VK. Попробуйте позже или выберите свой аккаунт VK в настройках.</string>
+    <string name="turn_server_unreachable">Не удалось связаться с нашим сервером из этой сети: соединение блокируется и напрямую, и через запасной канал. Подключитесь через другую сеть, например Wi-Fi, или выберите свой аккаунт VK в настройках.</string>
     <string name="wgk_status_sub_failed_server_refused">Сервер отказал в доступе: проверьте подписку</string>
     <string name="wgk_vk_access_use_account">Свой аккаунт VK</string>
+    <string name="wgk_dns_offer_title">Включить резервный режим?</string>
+    <string name="wgk_dns_offer_relays">В этой сети релеи VK не ответили ни по UDP, ни по TCP.</string>
+    <string name="wgk_dns_offer_vk">VK не отвечает в этой сети.</string>
+    <string name="wgk_dns_offer_body">Резервный режим идёт через DNS, без VK. Скорости хватит только чтобы остаться на связи: сообщения, без видео. В сетях Ростелекома и Yota он скорее всего тоже не заработает. Вернуть основной режим можно в настройках.</string>
+    <string name="wgk_dns_offer_switch">Включить и подключить</string>
+    <string name="wgk_dns_failed_no_session">Резервный режим: DNS-туннель не поднялся — эта сеть не пропускает DNS-запросы к нашему серверу. Попробуйте другую сеть или основной режим в настройках.</string>
+    <string name="wgk_dns_failed_no_handshake">Резервный режим: DNS-туннель есть, но VPN-сервер через него не ответил. Попробуйте ещё раз чуть позже.</string>
+    <string name="wgk_dns_failed_start">Резервный режим не запустился. Обновите конфигурацию или выберите основной режим в настройках.</string>
 </resources>

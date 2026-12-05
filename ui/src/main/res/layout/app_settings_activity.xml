@@ -231,8 +231,8 @@
                             android:visibility="gone" />
                     </LinearLayout>
 
-                    <!-- The mode, absent for a config that has no reserve mode to
-                         offer (SRTP: see ConnectionMode.isOffered). The gap to the
+                    <!-- The mode, absent for a config that has no mode but the
+                         standard one (SRTP: see ConnectionMode.isOffered). The gap to the
                          next section is this one's bottom margin, so it goes with
                          it, as with the update and sharing sections above. -->
                     <LinearLayout
@@ -275,7 +275,23 @@
                                     android:background="@color/wgk_divider" />
 
                                 <include
-                                    android:id="@+id/wgk_choice_reserve"
+                                    android:id="@+id/wgk_choice_compatible"
+                                    layout="@layout/view_wgk_settings_choice_row"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content" />
+
+                                <!-- Hidden with the divider above it for a config
+                                     the DNS mode cannot carry (ConnectionMode.isOffered). -->
+                                <View
+                                    android:id="@+id/wgk_choice_dns_divider"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="1dp"
+                                    android:layout_marginStart="16dp"
+                                    android:layout_marginEnd="16dp"
+                                    android:background="@color/wgk_divider" />
+
+                                <include
+                                    android:id="@+id/wgk_choice_dns"
                                     layout="@layout/view_wgk_settings_choice_row"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content" />

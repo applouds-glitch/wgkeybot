@@ -47,6 +47,37 @@ func TestWithExtraRelays(t *testing.T) {
 	}
 }
 
+// With our server's credentials the relays that came with them are the whole
+// list: the config's extras are neither carriers nor a reserve. With VK's the
+// extras lead as before.
+func TestStartExtraRelaysBySource(t *testing.T) {
+	prevSrc := credsSource.Load()
+	t.Cleanup(func() { credsSource.Store(prevSrc) })
+	const value = "95.163.34.149, 95.163.34.180, vk.com"
+	fromServer := []string{"193.203.43.5:19302", "91.231.135.171:19302"}
+
+	setCredsSource("vk", "", "2.9.0")
+	if got, want := startExtraRelays(value), []string{"95.163.34.149", "95.163.34.180"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("VK credentials: extras %v, want %v", got, want)
+	}
+
+	setCredsSource("server", "tok", "2.9.0")
+	extras := startExtraRelays(value)
+	if extras != nil {
+		t.Fatalf("server credentials: extras %v, want none", extras)
+	}
+	cfg := WorkerGroupConfig{ExtraRelays: extras}
+	if got := withExtraRelays(fromServer, cfg); !reflect.DeepEqual(got, fromServer) {
+		t.Fatalf("server credentials: relays %v, want only the credential's %v", got, fromServer)
+	}
+	if reserve := reserveRelays(fromServer, extras); reserve != nil {
+		t.Fatalf("server credentials: the credential's relays held in reserve: %v", reserve)
+	}
+	if startExtraRelays("") != nil {
+		t.Fatal("no extras configured: want none")
+	}
+}
+
 // The link's own relays are the reserve: those of addrs that match no extra,
 // when an extra is in the list at all.
 func TestReserveRelays(t *testing.T) {

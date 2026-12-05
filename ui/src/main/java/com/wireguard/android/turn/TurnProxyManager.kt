@@ -27,6 +27,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -87,6 +88,31 @@ class TurnProxyManager(private val context: Context) {
 
     @Volatile private var activeSettings: TurnSettings? = null
     @Volatile private var userInitiatedStop: Boolean = false
+
+    /**
+     * The session runs in the DNS mode ([ConnectionMode.Mode.DNS]): the native
+     * DNS transport carries WireGuard instead of the TURN proxy.
+     */
+    @Volatile var dnsModeActive: Boolean = false
+        private set
+
+    /** The relay transport last pushed with the network ([RelayTransport.Choice.wire]). */
+    @Volatile private var relayTransportWire: Int = TurnBackend.RELAY_TRANSPORT_AS_CONFIGURED
+
+    /**
+     * Whether the TURN proxy for [settings] reaches the relays over TCP on the
+     * network as it stands: what a failure to connect is booked against
+     * ([DnsOffer]).
+     */
+    fun relayOverTcp(settings: TurnSettings): Boolean = when (relayTransportWire) {
+        TurnBackend.RELAY_TRANSPORT_UDP -> false
+        TurnBackend.RELAY_TRANSPORT_TCP -> true
+        else -> !settings.useUdp
+    }
+
+    /** The handle of the physical network the dials bind to now, 0 for none. */
+    val physicalNetworkHandle: Long
+        get() = networkMonitor.currentPath?.network?.getNetworkHandle() ?: 0L
 
     /**
      * The running proxy joins the signed-in user's own VK call: a call that ends
@@ -176,6 +202,7 @@ class TurnProxyManager(private val context: Context) {
         // handover can put the tunnel on a link with a smaller one.
         Log.i(TAG, if (network == null) "Physical network: none"
             else "Physical network: $network (type=$type, mtu=${networkMonitor.mtuOf(network)}, relay transport: ${transport.reason})")
+        relayTransportWire = transport.wire
         TurnBackend.wgSetNetwork(
             network,
             network?.getNetworkHandle() ?: 0L,
@@ -225,6 +252,14 @@ class TurnProxyManager(private val context: Context) {
         val settings = activeSettings
         if (userInitiatedStop || activeTunnelName != tunnelName || settings == null || !settings.enabled)
             return Rebuild.NotApplicable
+        if (dnsModeActive) {
+            // No credentials or relays to renew: a new tunnel session is all there is.
+            val line = "No WireGuard handshake for minutes — new DNS tunnel session"
+            Log.w(TAG, line)
+            appendLogLine(tunnelName, line)
+            TurnBackend.wgDnsTransportRestart()
+            return Rebuild.Done
+        }
         val line = "No WireGuard handshake for minutes — rebuilding the TURN transport" +
             if (newCredentials) " on new credentials" else ""
         Log.w(TAG, line)
@@ -287,8 +322,10 @@ class TurnProxyManager(private val context: Context) {
             return true
         }
 
+        dnsModeActive = ConnectionMode.inEffect(context, turnSettings) == ConnectionMode.Mode.DNS
         val success = try {
-            startForTunnelInternal(tunnelName, turnSettings)
+            if (dnsModeActive) startDnsForTunnel(tunnelName, turnSettings)
+            else startForTunnelInternal(tunnelName, turnSettings)
         } catch (e: Exception) {
             Log.w(TAG, "TURN start threw exception — clearing session state")
             endSession()
@@ -356,8 +393,8 @@ class TurnProxyManager(private val context: Context) {
                 val networkType = getNetworkTypeString(network)
                 Log.d(TAG, "Starting TURN proxy for $tunnelName with network: $network (type=$networkType, handle=$networkHandle, mtu=${networkMonitor.mtuOf(network)}, validated=${networkMonitor.validated.value})")
 
-                // Not for a config without a reserve mode (SRTP), whatever is stored.
-                val stability = ConnectionMode.isReserve(context) && ConnectionMode.isOffered(settings.peerType)
+                // Not for a config without the compatible mode (SRTP), whatever is stored.
+                val stability = ConnectionMode.inEffect(context, settings) == ConnectionMode.Mode.COMPATIBLE
                 // Expert mode's own links, while it is on and has any, stand in
                 // for the config's on this start — for the start only, so the
                 // bot's next config refresh changes nothing here. Without them,
@@ -392,7 +429,7 @@ class TurnProxyManager(private val context: Context) {
                 }
                 val effectivePeerType = if (stability) "proxy_v2" else settings.peerType
                 val effectiveWrapKey = if (stability) "" else settings.wrapKey
-                Log.d(TAG, "Mode: ${if (stability) "Stability (proxy_v2, 1 link, no WRAP)" else "Speed (${settings.peerType}, ${VkLinks.split(configuredVkLink).size} links, WRAP=${settings.wrapKey.isNotBlank()})"}${if (!stability && ConnectionMode.isReserve(context)) ", reserve not offered for this peer type" else ""}")
+                Log.d(TAG, "Mode: ${if (stability) "Stability (proxy_v2, 1 link, no WRAP)" else "Speed (${settings.peerType}, ${VkLinks.split(configuredVkLink).size} links, WRAP=${settings.wrapKey.isNotBlank()})"}${if (!stability && ConnectionMode.mode(context) == ConnectionMode.Mode.COMPATIBLE) ", compatible mode not offered for this peer type" else ""}")
 
                 // The config's count, then its fallback; nothing from the start
                 // before (StreamCounts).
@@ -472,13 +509,19 @@ class TurnProxyManager(private val context: Context) {
                         ret = startProxy()
                     }
 
-                    if (ret == START_SERVER_CREDS_UNAUTHORIZED || ret == START_SERVER_CREDS_UNAVAILABLE) {
-                        // Our server refused the app's session, or had nothing to give:
-                        // no stream count changes either. The text names the way out,
-                        // the user's own VK account in Settings among it.
+                    if (ret == START_SERVER_CREDS_UNAUTHORIZED || ret == START_SERVER_CREDS_UNAVAILABLE ||
+                        ret == START_SERVER_UNREACHABLE
+                    ) {
+                        // Our server refused the app's session, had nothing to give, or
+                        // could not be reached from this network at all: no stream count
+                        // changes either. The text names the way out, the user's own VK
+                        // account in Settings among it.
                         val msg = context.getString(
-                            if (ret == START_SERVER_CREDS_UNAUTHORIZED) R.string.turn_server_creds_refused
-                            else R.string.turn_server_creds_unavailable
+                            when (ret) {
+                                START_SERVER_CREDS_UNAUTHORIZED -> R.string.turn_server_creds_refused
+                                START_SERVER_UNREACHABLE -> R.string.turn_server_unreachable
+                                else -> R.string.turn_server_creds_unavailable
+                            }
                         )
                         Log.e(TAG, "TURN: $msg")
                         appendLogLine(tunnelName, msg)
@@ -577,11 +620,105 @@ class TurnProxyManager(private val context: Context) {
                 val msg = "Failed to start TURN proxy (error $ret)"
                 Log.e(TAG, msg)
                 appendLogLine(tunnelName, msg)
+                if (ret == START_RELAYS_SILENT && !userInitiatedStop && currentCoroutineContext().isActive) {
+                    // Credentials in hand, and no relay carried a byte of the data
+                    // plane over this transport: the relays did not answer — what
+                    // the DNS mode is offered for once the other transport fails
+                    // the same way (DnsOffer). This, more often than a missing
+                    // handshake, is how a dead transport ends a connect: home
+                    // Wi-Fi with UDP to the relays dead (2026-11-04), every relay
+                    // silent at Allocate, error -1 with 10 and then 6 streams.
+                    val overTcp = relayOverTcp(settings)
+                    DnsOffer.noteFailure(context, overTcp, physicalNetworkHandle)
+                    throw RelaysUnanswered(context.getString(R.string.turn_start_failed), overTcp)
+                }
                 false
             } finally {
                 operationMutex.unlock()
             }
         }
+
+    /**
+     * The DNS mode's start: the native DNS transport takes WireGuard's datagrams
+     * on the same local port the TURN proxy would, and carries them through the
+     * DNS tunnel to our gate and on to the config's TURN proxy server. No VK on
+     * the way: no own call, no sign-in, no credentials. The start returns once
+     * the port is bound; the tunnel comes up behind it, and the handshake wait
+     * (TunnelManager) judges whether it did.
+     */
+    private suspend fun startDnsForTunnel(tunnelName: String, settings: TurnSettings): Boolean =
+        withContext(Dispatchers.IO) {
+            operationMutex.lock()
+            try {
+                if (userInitiatedStop) return@withContext false
+                val instance = instances.getOrPut(tunnelName) { Instance() }
+                TurnBackend.wgTurnProxyStop()
+                TurnBackend.wgDnsTransportStop()
+                if (!TurnBackend.waitForVpnServiceRegistered(2000)) {
+                    Log.e(TAG, "TIMEOUT waiting for JNI registration!")
+                    return@withContext false
+                }
+                // The network and its resolvers are native's already (pushNetwork):
+                // the transport waits for a network itself and moves with it.
+                val config = JSONObject()
+                    .put("local_port", settings.localPort)
+                    .put("peer", settings.peer)
+                    .put("wrap_key", settings.wrapKey)
+                    .put("transport", "auto")
+                val ret = TurnBackend.wgDnsTransportStart(config.toString())
+                if (ret != TurnBackend.DNS_TRANSPORT_OK) {
+                    val msg = "DNS mode did not start (error $ret)"
+                    Log.e(TAG, msg)
+                    appendLogLine(tunnelName, msg)
+                    throw DnsModeFailed(context.getString(R.string.wgk_dns_failed_start))
+                }
+                if (userInitiatedStop) {
+                    TurnBackend.wgDnsTransportStop()
+                    return@withContext false
+                }
+                instance.running = true
+                startedOnOwnCall = false
+                val msg = "DNS mode started for tunnel \"$tunnelName\" on 127.0.0.1:${settings.localPort}"
+                Log.i(TAG, msg)
+                appendLogLine(tunnelName, msg)
+                true
+            } finally {
+                operationMutex.unlock()
+            }
+        }
+
+    /** The DNS transport's state, or null when it is not running. */
+    fun dnsStatus(): DnsStatus? {
+        val json = TurnBackend.wgDnsTransportStatus() ?: return null
+        return try {
+            val o = JSONObject(json)
+            if (!o.optBoolean("running")) null
+            else DnsStatus(
+                state = o.optString("state"),
+                sessions = o.optInt("sessions"),
+                lastError = o.optString("last_error"),
+            )
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * The streams carrying the tunnel for the screen ([com.wireguard.android.fragment.TunnelStatePolicy]):
+     * the TURN proxy's, or in the DNS mode 1 while its stream is up and 0 while
+     * it is being raised again; -1 with nothing running.
+     */
+    fun readyStreams(): Int {
+        if (!dnsModeActive) return TurnBackend.wgTurnReadyStreams()
+        val status = dnsStatus() ?: return -1
+        return if (status.state == DnsStatus.STATE_UP) 1 else 0
+    }
+
+    data class DnsStatus(val state: String, val sessions: Int, val lastError: String) {
+        companion object {
+            const val STATE_UP = "up"
+        }
+    }
 
     /**
      * Signal an imminent user-initiated stop without touching the native proxy.
@@ -601,6 +738,7 @@ class TurnProxyManager(private val context: Context) {
             // (which holds the mutex for the whole native call) is interrupted
             // immediately instead of after its 30s startup window.
             TurnBackend.wgTurnProxyStop()
+            TurnBackend.wgDnsTransportStop()
 
             // Only now drop the VpnService reference. Clearing it first pulled the
             // protect()/bindSocket globals out from under workers that were still
@@ -613,7 +751,9 @@ class TurnProxyManager(private val context: Context) {
                 // start. If a start raced ahead and armed its cancel only after
                 // the pre-mutex stop ran, that proxy is still torn down here.
                 TurnBackend.wgTurnProxyStop()
+                TurnBackend.wgDnsTransportStop()
                 instances[tunnelName]?.running = false
+                dnsModeActive = false
                 val msg = "TURN stopped for tunnel \"$tunnelName\""
                 Log.d(TAG, msg)
                 appendLogLine(tunnelName, msg)
@@ -708,6 +848,12 @@ class TurnProxyManager(private val context: Context) {
         // being asked again (a fresh registration answers within milliseconds).
         private const val NETWORK_REASK_WAIT_MS = 1_500L
 
+        /**
+         * wgTurnProxyStart: the startup window closed without a stream proving its
+         * data plane, while VK answered (startTimeoutCode in start_outcome.go).
+         */
+        const val START_RELAYS_SILENT = -1
+
         /** wgTurnProxyStart: the call refuses anonymous joins (CALL_REQUIRES_AUTH). */
         const val START_CALL_REQUIRES_AUTH = -2
 
@@ -740,9 +886,17 @@ class TurnProxyManager(private val context: Context) {
 
         /**
          * wgTurnProxyStart: the credentials come from our server, and it gave none:
-         * unreachable directly and through the DNS tunnel, or none ready (start_outcome.go).
+         * none ready, or it throttles (start_outcome.go).
          */
         const val START_SERVER_CREDS_UNAVAILABLE = -9
+
+        /**
+         * wgTurnProxyStart: the credentials come from our server, and it could not be
+         * reached at all, directly or through the DNS tunnel: this network does not
+         * let the app through (start_outcome.go). Not "try later", as -9 says: a
+         * user's log of 2026-12-04 had the server answering from elsewhere.
+         */
+        const val START_SERVER_UNREACHABLE = -10
     }
 }
 
@@ -766,3 +920,9 @@ class TurnStartFatal(
  * network can succeed. The message is the user-facing text.
  */
 class TurnVkUnreachable(message: String) : Exception(message)
+
+/**
+ * The DNS mode ([ConnectionMode.Mode.DNS]) could not connect. The message is
+ * the user-facing text.
+ */
+class DnsModeFailed(message: String) : Exception(message)

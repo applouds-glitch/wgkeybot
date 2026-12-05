@@ -27,6 +27,11 @@ func withServerSource(t *testing.T, token string,
 		serverCredsDirect, serverCredsTunnel, serverCredsThroughOurs = prevDirect, prevTunnel, prevOurs
 	})
 	setCredsSource("server", token, "2.9.0")
+	// A state dir of its own: what the API's address did (api_route.go) is
+	// remembered there, and one test's mark must not order the next one's ways.
+	prevDir := stateDirPath()
+	setStateDir(t.TempDir())
+	t.Cleanup(func() { setStateDir(prevDir) })
 	serverCredsDirect, serverCredsTunnel = direct, tunnel
 	serverCredsThroughOurs = func(context.Context, string, map[string]string, []string) (int, []byte, error) {
 		t.Error("asked through our tunnel, which is down")
@@ -207,6 +212,50 @@ func TestServerRefusalIsTerminalMidSession(t *testing.T) {
 	}
 	if isTerminalCredError(errServerCredsUnavailable) {
 		t.Error("an empty mint ends the session")
+	}
+}
+
+// No answer from the server by any way tried is told apart from an answer
+// without a credential: the start says "this network" for the one (-10) and
+// "later" for the other (-9). A user's log of 2026-12-04 had the API's address
+// reset on mobile data and the DNS tunnel get through no resolver, and the
+// text said the server was not granting access.
+func TestServerCredsNoAnswerAtAllIsUnreachable(t *testing.T) {
+	refused := func(context.Context, string, map[string]string) (int, []byte, error) {
+		return 0, nil, errors.New("dial tcp 192.0.2.10:443: connect: connection refused")
+	}
+	noSession := func(context.Context, string, map[string]string) (int, []byte, string, error) {
+		return 0, nil, "", errors.New("dnstun: no session")
+	}
+	noCreds := func(context.Context, string, map[string]string) (int, []byte, string, error) {
+		return 503, []byte(`{"error":"no creds"}`), "tcp", nil
+	}
+
+	withServerSource(t, "tok", refused, noSession)
+	_, _, _, _, err := fetchServerCreds(context.Background(), "")
+	if !errors.Is(err, errServerCredsUnavailable) || !errors.Is(err, errServerUnreachable) {
+		t.Errorf("direct and DNS tunnel without an answer: %v", err)
+	}
+	// Still the kind a slot keeps its old credential through.
+	if isTerminalCredError(err) {
+		t.Error("an unreachable server ends the session")
+	}
+
+	withServerSource(t, "tok", refused, noCreds)
+	_, _, _, _, err = fetchServerCreds(context.Background(), "")
+	if !errors.Is(err, errServerCredsUnavailable) || errors.Is(err, errServerUnreachable) {
+		t.Errorf("an answer through the DNS tunnel read as no answer: %v", err)
+	}
+
+	// Our tunnel up: through it and directly, both without an answer.
+	withServerSource(t, "tok", refused, noSession)
+	withOurTunnel(t, true, "10.2.0.1")
+	serverCredsThroughOurs = func(context.Context, string, map[string]string, []string) (int, []byte, error) {
+		return 0, nil, errors.New("dial tcp: i/o timeout")
+	}
+	_, _, _, _, err = fetchServerCreds(context.Background(), "")
+	if !errors.Is(err, errServerUnreachable) {
+		t.Errorf("our tunnel and direct without an answer: %v", err)
 	}
 }
 

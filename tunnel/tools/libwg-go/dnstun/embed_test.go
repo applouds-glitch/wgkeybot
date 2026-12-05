@@ -2,10 +2,14 @@ package dnstun
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net"
 	"strings"
 	"testing"
 	"time"
 
+	"golang.zx2c4.com/wireguard/android/dnstun/client"
 	"golang.zx2c4.com/wireguard/android/dnstun/config"
 )
 
@@ -58,6 +62,23 @@ func TestClientConfigForwardIsRawTCP(t *testing.T) {
 	}
 	if cfg.ProtocolType != "TCP" {
 		t.Errorf("protocol %q, want TCP", cfg.ProtocolType)
+	}
+}
+
+// All resolvers are probed in one go, so a round on a network that drops them
+// all costs one probe timeout, not one per batch of 16.
+func TestClientConfigProbesEveryResolverAtOnce(t *testing.T) {
+	c := testConfig()
+	c.Resolvers = nil
+	for i := 1; i <= 35; i++ {
+		c.Resolvers = append(c.Resolvers, fmt.Sprintf("198.51.100.%d", i))
+	}
+	cfg, err := clientConfig(c, 18124)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := cfg.EffectiveMTUTestParallelism(); p < 35 {
+		t.Errorf("MTU tests %d at a time for 35 resolvers", p)
 	}
 }
 
@@ -132,4 +153,62 @@ func TestWaitReadyGivesUpAndStopEnds(t *testing.T) {
 	default:
 		t.Fatalf("client still running %s after Stop", time.Since(start))
 	}
+}
+
+// refusingResolver is a DNS server on loopback that answers every query at
+// once with REFUSED, as the built-in resolvers answered the tunnel's probes
+// within 0.15 s in a user's log of 2026-12-04.
+func refusingResolver(t *testing.T) string {
+	t.Helper()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pc.Close() })
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, addr, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			if n < 12 {
+				continue
+			}
+			reply := append([]byte(nil), buf[:n]...)
+			reply[2] |= 0x80             // QR: a response
+			reply[3] = reply[3]&0xf0 | 5 // RCODE: REFUSED
+			reply[6], reply[7] = 0, 0    // no answers
+			reply[8], reply[9] = 0, 0    // no authority
+			reply[10], reply[11] = 0, 0  // no additional
+			_, _ = pc.WriteTo(reply, addr)
+		}
+	}()
+	return pc.LocalAddr().String()
+}
+
+// No resolver carries the tunnel in two MTU rounds in a row: the client stops
+// and WaitReady says so, long before the caller's deadline.
+func TestWaitReadyEndsWhenNoResolverCarriesTheTunnel(t *testing.T) {
+	c := testConfig()
+	c.Resolvers = []string{refusingResolver(t)}
+	c.Transport = TransportUDP
+	c.LogLevel = "ERROR"
+	h, err := Start(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Stop()
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	start := time.Now()
+	err = h.WaitReady(ctx)
+	took := time.Since(start)
+	if !errors.Is(err, client.ErrNoResolverWorks) {
+		t.Fatalf("WaitReady = %v after %s, want the client to give up", err, took.Round(100*time.Millisecond))
+	}
+	if took > 20*time.Second {
+		t.Errorf("gave up after %s", took.Round(100*time.Millisecond))
+	}
+	t.Logf("gave up after %s", took.Round(100*time.Millisecond))
 }

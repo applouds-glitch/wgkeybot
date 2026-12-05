@@ -110,7 +110,7 @@ class MainActivity : BaseActivity(), FragmentManager.OnBackStackChangedListener 
                     .collect { offerBatteryExemption(it) }
             }
         }
-        // The gear's tint depends on the config (ConnectionMode.isReserveInEffect),
+        // The gear's tint depends on the config (ConnectionMode.inEffect),
         // which is not known until the tunnels have loaded.
         lifecycleScope.launch {
             Application.getTunnelManager().getTunnels()
@@ -125,10 +125,10 @@ class MainActivity : BaseActivity(), FragmentManager.OnBackStackChangedListener 
 
         // The reserve transport used to tint a value on the connect screen, and
         // that signal has to survive the move into the settings screen: a
-        // non-default transport shows as a warning-coloured gear — only while it
-        // counts: a config without a reserve mode (SRTP) connects as configured.
+        // non-default mode shows as a warning-coloured gear — only while it
+        // counts: a config without that mode (SRTP) connects as configured.
         val settingsColor =
-            if (ConnectionMode.isReserveInEffect(this)) ContextCompat.getColor(this, R.color.wgk_warning)
+            if (ConnectionMode.inEffect(this) != ConnectionMode.Mode.STANDARD) ContextCompat.getColor(this, R.color.wgk_warning)
             else barColor
         menu.findItem(R.id.menu_app_settings)?.setTintedIcon(R.drawable.ic_settings, settingsColor)
         return true

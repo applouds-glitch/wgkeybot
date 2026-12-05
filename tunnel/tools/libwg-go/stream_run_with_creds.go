@@ -1104,6 +1104,10 @@ func (s *stream) runSession(ctx context.Context, w winner, cfg WorkerGroupConfig
 	case verdictHandshakeFailure:
 		turnLog("[STREAM %d] %s handshake: %s", s.id, w.addr, relay.describe(time.Now()))
 		noteServerHandshakeFailure(w.addr, started)
+		if relay.granted() {
+			addr := w.addr
+			s.peerSilentBehind.Store(&addr)
+		}
 	case verdictFailure:
 		noteServerFailure(w.addr)
 	}

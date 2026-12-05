@@ -6,8 +6,9 @@
 // marked "wgkeybot:": the protect hook (client/protected_socket.go), the
 // console writer (logger/logger.go), in-memory resolvers and the
 // RESOLVER_TRANSPORT field (config/client.go), the listener-ready mark
-// (client/tcp_listener.go), and the DNS-over-TCP branches
-// (client/async_runtime.go, tunnel_runtime.go, mtu.go, prober_udp.go). The
+// (client/tcp_listener.go), the DNS-over-TCP branches
+// (client/async_runtime.go, tunnel_runtime.go, mtu.go, prober_udp.go), and
+// giving up after MTU rounds with no resolver (client/client.go). The
 // additions live in *_wgkeybot.go files. Upstream's tests, server and cmd/
 // are not vendored. The
 // wire packages (vpnproto, enums, security, arq) did not change from
@@ -142,6 +143,13 @@ func clientConfig(c Config, port int) (config.ClientConfig, error) {
 	if len(cfg.Resolvers) == 0 {
 		return cfg, errors.New("dnstun: no usable resolver")
 	}
+	// Every resolver is probed at once. Upstream tests 16 at a time, so with
+	// the 33 built in (2026-12-05) and the network's own a round on a network
+	// that drops them all would take three probe timeouts instead of one, and
+	// two such rounds (client.SetNoValidRoundsLimit) would outlast the caller.
+	// A start is no slower: the session comes up once 4 resolvers pass
+	// (FastStart), and the list puts the network's own and the fastest first.
+	cfg.MTUTestParallelism = max(cfg.MTUTestParallelism, len(cfg.Resolvers))
 	if tuneForTest != nil {
 		tuneForTest(&cfg)
 	}
@@ -165,6 +173,15 @@ type Handle struct {
 // ErrConfig: the Config cannot work (no resolver, domain or key, an unknown
 // method); retrying it will not help.
 var ErrConfig = errors.New("dnstun: bad config")
+
+// noValidRounds is how many MTU rounds in a row in which no resolver carried
+// the tunnel end a client, so WaitReady fails then instead of at the caller's
+// deadline (client/give_up_wgkeybot.go): about 17 s on 2026-12-04, when every
+// round took the operator's resolvers 8 s to fail, against the 45 s the app
+// waited before.
+const noValidRounds = 2
+
+func init() { client.SetNoValidRoundsLimit(noValidRounds) }
 
 // Start brings the client up on a free loopback port and returns at once; the
 // session is not there yet (WaitReady).

@@ -305,6 +305,9 @@ func setNetworkState(handle int64, choice int32, now time.Time) {
 			turnLog("[NETWORK] no physical network — workers parked until one returns")
 		}
 	}
+	// The reserve connection's resolver sockets are bound to the network they
+	// were opened on: a move replaces its stream (dnstun_transport.go).
+	dnsTransportNetworkChanged()
 }
 
 // setBoundNetwork is setNetworkState with the relay transport left as it is.

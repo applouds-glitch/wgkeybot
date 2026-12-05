@@ -82,7 +82,13 @@ const startVKAccountBanned int32 = -7
 const startServerCredsUnauthorized int32 = -8
 
 // startServerCredsUnavailable: credentials from our server, and it gave none to
-// any group: unreachable directly and through the DNS tunnel, or nothing ready
-// to hand out (errServerCredsUnavailable). The app says so instead of waiting
-// out the startup window and another stream count.
+// any group: nothing ready to hand out, or a throttle (errServerCredsUnavailable).
+// The app says so instead of waiting out the startup window and another stream
+// count.
 const startServerCredsUnavailable int32 = -9
+
+// startServerUnreachable: credentials from our server, and no group got an
+// answer from it at all, directly or through the DNS tunnel (errServerUnreachable):
+// this network does not let us through. Unlike -9 the text names another
+// network or the user's own VK account, not "later".
+const startServerUnreachable int32 = -10

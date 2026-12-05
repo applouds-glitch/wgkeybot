@@ -211,6 +211,7 @@ func resetDarkPaths() {
 	darkPaths.t = [2]darkPath{}
 	darkPaths.epoch++
 	darkPaths.Unlock()
+	resetPeerSilence() // the same path's verdict on the peer (peer_silence.go)
 }
 
 // waitInTheDark puts s at the back of the line over the transport.

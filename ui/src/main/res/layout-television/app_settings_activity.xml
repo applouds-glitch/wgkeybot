@@ -185,7 +185,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content">
 
-                <!-- Connection mode. Its section is hidden for a config without a reserve mode (SRTP). -->
+                <!-- Connection mode. Its section is hidden for a config with no mode but the standard one (SRTP). -->
                 <LinearLayout
                     android:id="@+id/wgk_tv_pane_mode"
                     style="@style/Widget.WGKeyBot.Tv.Pane">
@@ -205,7 +205,13 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="@dimen/wgk_tv_pane_block_gap_halo" />
                     <include
-                        android:id="@+id/wgk_choice_reserve"
+                        android:id="@+id/wgk_choice_compatible"
+                        layout="@layout/view_wgk_settings_choice_row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/wgk_tv_option_view_overlap" />
+                    <include
+                        android:id="@+id/wgk_choice_dns"
                         layout="@layout/view_wgk_settings_choice_row"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"

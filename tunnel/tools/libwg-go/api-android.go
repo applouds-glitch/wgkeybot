@@ -26,6 +26,8 @@ import (
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/ipc"
 	"golang.zx2c4.com/wireguard/tun"
+
+	"golang.zx2c4.com/wireguard/android/dnstun"
 )
 
 type AndroidLogger struct {
@@ -43,6 +45,10 @@ func (l AndroidLogger) write(msg string) {
 	// Request)" logged as "(error 400: Bad Request". Only this line is cut on
 	// Android (logcat takes lines one by one), but the tail is the diagnosis.
 	msg = strings.ReplaceAll(msg, "\x00", "")
+	// The API's mirror is masked in the source (dnstun.BuiltinMirror), and the
+	// journal export would hand it out: a lookup or a dial of it names it
+	// (seen on the Pixel, 2026-12-05: "[DNS] Trying server 0 … for <host>").
+	msg = dnstun.RedactMirror(msg)
 	s := C.CString(msg)
 	defer C.free(unsafe.Pointer(s))
 	C.__android_log_write(l.level, l.tag, s)

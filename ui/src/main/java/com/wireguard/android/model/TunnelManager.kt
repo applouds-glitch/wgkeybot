@@ -35,8 +35,11 @@ import com.wireguard.android.backend.TurnBackend
 import com.wireguard.android.configStore.ConfigStore
 import com.wireguard.android.databinding.ObservableSortedKeyedArrayList
 import com.wireguard.android.fragment.TunnelFailure
+import com.wireguard.android.turn.DnsModeFailed
+import com.wireguard.android.turn.DnsOffer
 import com.wireguard.android.turn.ExpertOverrides
 import com.wireguard.android.turn.ExpertSettings
+import com.wireguard.android.turn.RelaysUnanswered
 import com.wireguard.android.turn.TurnConfigProcessor
 import com.wireguard.android.turn.TurnProxyManager
 import com.wireguard.android.turn.TurnSettings
@@ -773,7 +776,17 @@ class TunnelManager(
             // optimistically and the handshake watchdog handles a dead connection —
             // tearing down here would clear runningTunnels and disable auto-reconnect.
             if (newState == Tunnel.State.UP && shouldStartTurn && !restore) {
-                val handshakeOk = withContext(Dispatchers.IO) { awaitFirstHandshake(tunnel) }
+                // The DNS mode raises a tunnel session before the first handshake
+                // can even leave: seconds through the built-in resolvers, up to 82 s
+                // through a lone slow one (2026-12-03).
+                val dnsMode = turnEnabled && getTurnProxyManager().dnsModeActive
+                val handshakeOk = withContext(Dispatchers.IO) {
+                    awaitFirstHandshake(tunnel, if (dnsMode) HANDSHAKE_TIMEOUT_DNS_MS else HANDSHAKE_TIMEOUT_MS)
+                }
+                if (handshakeOk && turnEnabled && !dnsMode) {
+                    // This transport got through here: its failure, if any, is history (DnsOffer).
+                    DnsOffer.noteSuccess(context, getTurnProxyManager().relayOverTcp(turn!!))
+                }
                 if (!handshakeOk) {
                     val stillUp = withContext(Dispatchers.IO) { getBackend().getState(tunnel) } == Tunnel.State.UP
                     if (stillUp && abortConnect) {
@@ -786,14 +799,16 @@ class TunnelManager(
                         if (turnEnabled)
                             withContext(Dispatchers.IO) { getTurnProxyManager().stopForTunnel(tunnel.name) }
                     } else if (stillUp) {
-                        Log.w(TAG, "No WireGuard handshake within ${HANDSHAKE_TIMEOUT_MS}ms — aborting ${tunnel.name}")
+                        Log.w(TAG, "No WireGuard handshake within ${if (dnsMode) HANDSHAKE_TIMEOUT_DNS_MS else HANDSHAKE_TIMEOUT_MS}ms — aborting ${tunnel.name}")
+                        // Read before the teardown below takes it away.
+                        val failure = connectFailure(dnsMode, turn)
                         // Persist DOWN before teardown so an AlwaysOn restart can't read
                         // stale runningTunnels and immediately reconnect into the same fail.
                         UserKnobs.setRunningTunnels(runningTunnelNamesExcluding(tunnel.name))
                         newState = withContext(Dispatchers.IO) { getBackend().setState(tunnel, Tunnel.State.DOWN, null) }
                         if (turnEnabled)
                             withContext(Dispatchers.IO) { getTurnProxyManager().stopForTunnel(tunnel.name) }
-                        throw Exception(context.getString(R.string.turn_start_failed))
+                        throw failure
                     } else {
                         // Tunnel was torn down concurrently (e.g. the user tapped cancel).
                         newState = Tunnel.State.DOWN
@@ -844,12 +859,34 @@ class TunnelManager(
     }
 
     /**
+     * What a connect that got no handshake through failed with: in the DNS mode,
+     * whether the DNS tunnel itself never came up or the server did not answer
+     * through it; through the relays, the failure booked against the transport
+     * it tried, for the DNS mode's offer ([DnsOffer]).
+     */
+    private fun connectFailure(dnsMode: Boolean, turn: TurnSettings?): Exception {
+        val manager = getTurnProxyManager()
+        if (dnsMode) {
+            val status = manager.dnsStatus()
+            Log.w(TAG, "DNS mode: no handshake; transport ${status?.state ?: "gone"}, ${status?.sessions ?: 0} stream(s), last error: ${status?.lastError.orEmpty()}")
+            return DnsModeFailed(context.getString(
+                if ((status?.sessions ?: 0) == 0) R.string.wgk_dns_failed_no_session else R.string.wgk_dns_failed_no_handshake
+            ))
+        }
+        val message = context.getString(R.string.turn_start_failed)
+        if (turn == null || !turn.enabled) return Exception(message)
+        val overTcp = manager.relayOverTcp(turn)
+        DnsOffer.noteFailure(context, overTcp, manager.physicalNetworkHandle)
+        return RelaysUnanswered(message, overTcp)
+    }
+
+    /**
      * Polls backend statistics until a peer reports a non-zero handshake timestamp,
      * or the timeout elapses. Returns false if no handshake is observed, or if the
      * tunnel is brought DOWN concurrently while waiting (caller re-checks real state).
      */
-    private suspend fun awaitFirstHandshake(tunnel: ObservableTunnel): Boolean {
-        val deadline = System.currentTimeMillis() + HANDSHAKE_TIMEOUT_MS
+    private suspend fun awaitFirstHandshake(tunnel: ObservableTunnel, timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             delay(HANDSHAKE_POLL_INTERVAL_MS)
             // A disconnect request is waiting behind this connect — stop waiting.
@@ -960,7 +997,8 @@ class TunnelManager(
                                     when (result.code) {
                                         TurnProxyManager.START_CALL_REQUIRES_AUTH -> TunnelFailure.CallRequiresAuth
                                         TurnProxyManager.START_SERVER_CREDS_UNAUTHORIZED -> TunnelFailure.ServerRefused
-                                        TurnProxyManager.START_SERVER_CREDS_UNAVAILABLE -> TunnelFailure.Credentials
+                                        TurnProxyManager.START_SERVER_CREDS_UNAVAILABLE,
+                                        TurnProxyManager.START_SERVER_UNREACHABLE -> TunnelFailure.Credentials
                                         else -> TunnelFailure.CallUnavailable
                                     },
                                 )
@@ -969,6 +1007,12 @@ class TunnelManager(
                         }
                     }
                     WatchdogCourse.Step.TEAR_DOWN -> {
+                        // Booked like a connect that failed: the next one that does
+                        // too, over the other transport, offers the DNS mode (DnsOffer).
+                        val turn = tunnel.turnSettings
+                        val manager = getTurnProxyManager()
+                        if (turn != null && turn.enabled && !manager.dnsModeActive)
+                            DnsOffer.noteFailure(context, manager.relayOverTcp(turn), manager.physicalNetworkHandle)
                         tearDownDeadTunnel(tunnel)
                         return@launch
                     }
@@ -1185,6 +1229,8 @@ class TunnelManager(
         // How long to wait for the first WireGuard handshake after the interface
         // comes up before declaring the connection failed and tearing it down.
         private const val HANDSHAKE_TIMEOUT_MS = 25_000L
+        /** The DNS mode's: a tunnel session first, then the handshake through it. */
+        private const val HANDSHAKE_TIMEOUT_DNS_MS = 90_000L
         // The handshake lands ~0.2-0.3 s after the interface comes up (the proxy
         // already has a proven stream), and the screen stays on "Connecting" until
         // this poll sees it: at 1 s every connect paid up to a second for nothing.

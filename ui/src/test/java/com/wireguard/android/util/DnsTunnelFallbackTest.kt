@@ -89,13 +89,6 @@ class DnsTunnelFallbackTest {
     }
 
     @Test
-    fun `api=dnstun in ab_txt skips the direct request`() {
-        assertTrue(DnsTunnelFallback.skipDirect(listOf("streams=10", " api = dnstun ")))
-        assertFalse(DnsTunnelFallback.skipDirect(listOf("api=direct", "dnstun", "x=api=dnstun")))
-        assertFalse(DnsTunnelFallback.skipDirect(emptyList()))
-    }
-
-    @Test
     fun `the tunnel's answer goes by the API's rules`() {
         assertEquals("v", ApiClient.interpret(ApiClient.Raw(200, """{"k":"v"}""")).getString("k"))
         assertThrows(ApiClient.UnauthorizedException::class.java) { ApiClient.interpret(ApiClient.Raw(401, "")) }

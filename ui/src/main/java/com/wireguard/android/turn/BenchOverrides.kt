@@ -27,9 +27,12 @@ package com.wireguard.android.turn
  *                build on a spare port of the same host, beside production
  *                (2026-11-12: a test build of the server ran on a spare port
  *                while the production port kept serving users)
- *  - `api`     — `dnstun` sends the app's API requests (config import and
- *                refresh) straight to the DNS tunnel, as when the direct one
- *                cannot get through; read by util.DnsTunnelFallback, not here
+ *  - `api`     — the ways to our API (util.ApiRoute), for the app's requests
+ *                (config import and refresh) and native's credential fetch
+ *                alike: `mirror` skips the API's own address, so the mirror
+ *                is asked first; `dnstun` skips both direct ways, straight to
+ *                the DNS tunnel. Read by util.ApiClient and native
+ *                (api_override_debug.go), not here
  */
 data class BenchOverrides(
     val extraRelays: String? = null,

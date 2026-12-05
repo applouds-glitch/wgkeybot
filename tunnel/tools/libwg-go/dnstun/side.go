@@ -143,14 +143,19 @@ func (s *Side) drop() {
 	s.t = nil
 }
 
-// raise brings up the session c describes. For TransportAuto it starts a UDP
-// and a TCP client at once and keeps whichever gets a session first: on RTK
-// LTE on 2026-12-03 UDP to third-party resolvers was dropped for minutes at a
-// time while TCP to them answered, and a UDP-only start failed or took 15 s
-// to 2 min, while trying TCP only after UDP gave up would cost the whole
-// ready timeout. Both sessions cost the server a session for a second; the
-// one that loses is closed.
+// raise brings up the session c describes (raceTunnels).
 func (s *Side) raise(ctx context.Context, c Config) (tunnel, string, error) {
+	return raceTunnels(ctx, c, s.ReadyTimeout, s.startTunnel)
+}
+
+// raceTunnels brings up the session c describes within timeout. For
+// TransportAuto it starts a UDP and a TCP client at once and keeps whichever
+// gets a session first: on RTK LTE on 2026-12-03 UDP to third-party resolvers
+// was dropped for minutes at a time while TCP to them answered, and a UDP-only
+// start failed or took 15 s to 2 min, while trying TCP only after UDP gave up
+// would cost the whole ready timeout. Both sessions cost the server a session
+// for a second; the one that loses is closed.
+func raceTunnels(ctx context.Context, c Config, timeout time.Duration, start func(Config) (tunnel, error)) (tunnel, string, error) {
 	variants := []Config{c}
 	if c.Transport == "" || c.Transport == TransportAuto {
 		udp, tcp := c, c
@@ -158,7 +163,7 @@ func (s *Side) raise(ctx context.Context, c Config) (tunnel, string, error) {
 		variants = []Config{udp, tcp}
 	}
 
-	wctx, cancel := context.WithTimeout(ctx, s.ReadyTimeout)
+	wctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	type result struct {
 		t         tunnel
@@ -169,7 +174,7 @@ func (s *Side) raise(ctx context.Context, c Config) (tunnel, string, error) {
 	started := 0
 	var startErr error
 	for _, v := range variants {
-		t, err := s.startTunnel(v)
+		t, err := start(v)
 		if err != nil {
 			startErr = err
 			continue
@@ -199,6 +204,23 @@ func (s *Side) raise(ctx context.Context, c Config) (tunnel, string, error) {
 		return nil, "", fmt.Errorf("%w: %v", ErrNotReady, errors.Join(errs...))
 	}
 	return winner.t, winner.transport, nil
+}
+
+// Raise brings up a session that the caller keeps for as long as it needs it
+// (the reserve connection: dnstun_transport.go in the app), racing UDP and TCP
+// as Side does, and returns it with the transport that won.
+func Raise(ctx context.Context, c Config, timeout time.Duration) (*Handle, string, error) {
+	t, transport, err := raceTunnels(ctx, c, timeout, func(c Config) (tunnel, error) {
+		h, err := Start(c)
+		if err != nil {
+			return nil, err // not a nil *Handle in an interface
+		}
+		return h, nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return t.(*Handle), transport, nil
 }
 
 func (s *Side) startTunnel(c Config) (tunnel, error) {

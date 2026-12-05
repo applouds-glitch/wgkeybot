@@ -395,6 +395,7 @@ func (c *Client) Run(ctx context.Context) error {
 	c.log.Infof("\U0001F504 <cyan>Starting main runtime loop...</cyan>")
 	sessionInitRetryDelay := time.Duration(0)
 	sessionInitRetryFailures := 0
+	noValidRounds := 0 // wgkeybot: MTU rounds in a row with no resolver (give_up_wgkeybot.go)
 
 	// Ensure local DNS cache is loaded from file if persistence is enabled
 	c.ensureLocalDNSCacheLoaded()
@@ -407,9 +408,19 @@ func (c *Client) Run(ctx context.Context) error {
 			return nil
 		default:
 			if !c.successMTUChecks {
-				if err := c.RunInitialMTUTests(ctx); err != nil {
+				err := c.RunInitialMTUTests(ctx)
+				noValidRounds = nextNoValidRounds(noValidRounds, err) // wgkeybot
+				if err != nil {
 					c.log.Errorf("<red>MTU tests failed: %v</red>", err)
 					c.successMTUChecks = false
+					// wgkeybot: no resolver carried the tunnel in noValidRoundsLimit
+					// rounds in a row: stop instead of retrying until cancelled.
+					if giveUpNoValid(noValidRounds) && ctx.Err() == nil {
+						c.log.Errorf("<red>Giving up: no resolver carried the tunnel in %d MTU rounds in a row</red>", noValidRounds)
+						c.notifySessionCloseBurst(time.Second)
+						c.StopAsyncRuntime()
+						return fmt.Errorf("%w (%d)", ErrNoResolverWorks, noValidRounds)
+					}
 					// Wait a bit before retrying or exiting if critical
 					select {
 					case <-ctx.Done():

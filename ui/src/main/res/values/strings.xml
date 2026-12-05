@@ -485,9 +485,11 @@
     <string name="wgk_action_split_tunneling">Split tunneling</string>
     <string name="wgk_connection_mode_title">Connection mode</string>
     <string name="wgk_connection_mode_standard_value">Standard</string>
-    <string name="wgk_connection_mode_reserve_value">Fallback</string>
+    <string name="wgk_connection_mode_compatible_value">Compatible</string>
+    <string name="wgk_connection_mode_dns_value">Fallback</string>
     <string name="wgk_connection_mode_standard_desc">Faster, recommended</string>
-    <string name="wgk_connection_mode_reserve_desc">Slower. Turn it on if the standard mode does not work</string>
+    <string name="wgk_connection_mode_compatible_desc">Slower. Turn it on if the standard mode does not work</string>
+    <string name="wgk_connection_mode_dns_desc">Over DNS, without VK. Only fast enough to stay in touch: messages, no video. Most likely will not work on Rostelecom and Yota networks</string>
     <string name="wgk_relay_transport_title">Relay transport</string>
     <string name="wgk_relay_transport_auto_value">Automatic</string>
     <string name="wgk_relay_transport_auto_desc">UDP; TCP on the Rostelecom mobile network</string>
@@ -790,6 +792,15 @@
     <string name="wgk_vk_auth_use_server">Use our server</string>
     <string name="turn_server_creds_refused">Our server did not grant access to VK calls: the subscription has expired or the app\'s session is out of date. Refresh the configuration, or choose your own VK account in Settings.</string>
     <string name="turn_server_creds_unavailable">Our server is not granting access to VK calls right now. Try again later, or choose your own VK account in Settings.</string>
+    <string name="turn_server_unreachable">Could not reach our server from this network: the connection is blocked both directly and through the backup channel. Connect over another network, such as Wi-Fi, or choose your own VK account in Settings.</string>
     <string name="wgk_status_sub_failed_server_refused">Our server refused access: check the subscription</string>
     <string name="wgk_vk_access_use_account">Use my own VK account</string>
+    <string name="wgk_dns_offer_title">Turn on the fallback mode?</string>
+    <string name="wgk_dns_offer_relays">VK\'s relays answered neither over UDP nor over TCP on this network.</string>
+    <string name="wgk_dns_offer_vk">VK does not answer on this network.</string>
+    <string name="wgk_dns_offer_body">The fallback mode goes over DNS, without VK. It is only fast enough to stay in touch: messages, no video. On Rostelecom and Yota networks it will most likely not work either. The standard mode can be chosen again in settings.</string>
+    <string name="wgk_dns_offer_switch">Turn on and connect</string>
+    <string name="wgk_dns_failed_no_session">Fallback mode: the DNS tunnel did not come up — this network does not let DNS queries reach our server. Try another network, or the standard mode in settings.</string>
+    <string name="wgk_dns_failed_no_handshake">Fallback mode: the DNS tunnel is up, but the VPN server did not answer through it. Try again a little later.</string>
+    <string name="wgk_dns_failed_start">The fallback mode did not start. Refresh the configuration or choose the standard mode in settings.</string>
 </resources>

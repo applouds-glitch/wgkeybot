@@ -84,7 +84,13 @@ func serverCredsKey(token string) string {
 	return "server:" + hex.EncodeToString(sum[:8])
 }
 
-const serverCredsURL = "https://key.shadowgate.online/api/v1/turn-creds"
+// serverCredsPath is the credentials' path on either address of the API
+// (api_route.go); serverCredsURL, on its own address, is what goes through our
+// tunnel and through the DNS tunnel, whose exits reach that address.
+const (
+	serverCredsPath = "/api/v1/turn-creds"
+	serverCredsURL  = apiPrimaryBase + serverCredsPath
+)
 
 // errServerCredsUnauthorized: the server will not serve this session — 401, a
 // session it does not know or a subscription that ran out. Another stream
@@ -92,10 +98,20 @@ const serverCredsURL = "https://key.shadowgate.online/api/v1/turn-creds"
 var errServerCredsUnauthorized = errors.New("SERVER_CREDS_UNAUTHORIZED")
 
 // errServerCredsUnavailable: no credential this time — the server could not be
-// reached directly or through the DNS tunnel, its mint has none ready (503), or
+// reached directly, at the mirror or through the DNS tunnel, its mint has none ready (503), or
 // it throttles (429). A worker retries later; a start in which every group got
 // this ends at once (startServerCredsUnavailable).
 var errServerCredsUnavailable = errors.New("SERVER_CREDS_UNAVAILABLE")
+
+// errServerUnreachable marks an errServerCredsUnavailable that had no answer
+// from the server at all, by any way tried: the network did not let us
+// through, the server did not say it had nothing. A start in which every group
+// got this ends with startServerUnreachable, whose text says so and points to
+// another network or the user's own VK account. A user's log of 2026-12-04:
+// on mobile data the API's address reset the connection within 30 ms and the
+// DNS tunnel got through no resolver, while the server answered from
+// elsewhere; the text said the server "is not granting access right now".
+var errServerUnreachable = errors.New("SERVER_UNREACHABLE")
 
 // serverCredsDirectTimeout bounds the whole direct request, as ApiClient's
 // direct request in the app: a whitelist drops the SYN or the TLS reply, and
@@ -133,11 +149,12 @@ var (
 // account's, good for any call (turn-mintd joins calls of its own).
 //
 // The way to the server depends on our tunnel (ourTunnelPath). Down — a start,
-// whose fetch comes before WireGuard — directly, and through the DNS tunnel
-// when that gets no answer. Up — the renewal ahead of the credential's end, a
-// rotation after a relay refused it — through the tunnel itself, then
-// directly, and never through the DNS tunnel (the user's rule, 2026-12-03):
-// the relays that carry the tunnel reach our API under a whitelist too.
+// whose fetch comes before WireGuard — directly (the API's address and its
+// mirror, in apiDirectWays' order), and through the DNS tunnel when neither
+// gets an answer. Up — the renewal ahead of the credential's end, a rotation
+// after a relay refused it — through the tunnel itself, then directly, and
+// never through the DNS tunnel (the user's rule, 2026-12-03): the relays that
+// carry the tunnel reach our API under a whitelist too.
 func fetchServerCreds(ctx context.Context, _ string) (string, string, []string, int, error) {
 	src, ok := serverCredsSource()
 	if !ok || src.token == "" {
@@ -162,18 +179,16 @@ func fetchServerCreds(ctx context.Context, _ string) (string, string, []string, 
 		status, body, err = serverCredsThroughOurs(ctx, serverCredsURL, headers, dns)
 		if err != nil && ctx.Err() == nil {
 			turnLog("[Server Creds] through our tunnel failed (%v) — directly", err)
-			how = "direct"
-			status, body, err = serverCredsDirect(ctx, serverCredsURL, headers)
+			how, status, body, err = serverCredsDirectWays(ctx, headers, true)
 		}
 	} else {
-		how = "direct"
-		status, body, err = serverCredsDirect(ctx, serverCredsURL, headers)
+		how, status, body, err = serverCredsDirectWays(ctx, headers, false)
 		// Asked again, not reused: the tunnel may have come up during the
-		// direct request's wait.
+		// direct requests' wait.
 		if _, up := ourTunnelPath(); up && err != nil && ctx.Err() == nil {
-			turnLog("[Server Creds] direct request failed (%v) — our tunnel is up now: not trying the DNS tunnel", err)
+			turnLog("[Server Creds] %s failed (%v) — our tunnel is up now: not trying the DNS tunnel", how, err)
 		} else if err != nil && ctx.Err() == nil {
-			turnLog("[Server Creds] direct request failed (%v) — through the DNS tunnel", err)
+			turnLog("[Server Creds] %s failed (%v) — through the DNS tunnel", how, err)
 			how = "dns tunnel"
 			var transport string
 			status, body, transport, err = serverCredsTunnel(ctx, serverCredsURL, headers)
@@ -186,7 +201,7 @@ func fetchServerCreds(ctx context.Context, _ string) (string, string, []string, 
 		if ctx.Err() != nil {
 			return "", "", nil, 0, ctx.Err()
 		}
-		return "", "", nil, 0, fmt.Errorf("%w: %v", errServerCredsUnavailable, err)
+		return "", "", nil, 0, fmt.Errorf("%w: %w: %v", errServerCredsUnavailable, errServerUnreachable, err)
 	}
 	user, pass, addrs, life, err := parseServerCreds(status, body, time.Now())
 	if err != nil {
@@ -195,6 +210,49 @@ func fetchServerCreds(ctx context.Context, _ string) (string, string, []string, 
 	}
 	turnLog("[Server Creds] credential %s from our server (%s), %d relay(s), good for %ds", credsTag(user), how, len(addrs), life)
 	return user, pass, addrs, life, nil
+}
+
+// errAPIDirectSkipped: no direct way was left to try — a debug build's
+// `api=dnstun` (apiDebugOverride) took both out, or `api=mirror` the API's
+// own address in a library without a mirror.
+var errAPIDirectSkipped = errors.New("direct requests skipped (debug api= override)")
+
+// serverCredsDirectWays asks the server over the physical network, the API's
+// own address and its mirror in apiDirectWays' order, until one answers; an
+// answer, whatever its status, ends the walk. how names the way that answered,
+// or the last one tried. What the API's own address did is remembered
+// (apiNotePrimary) — never when the fetch itself was cancelled, which says
+// nothing about the network.
+func serverCredsDirectWays(ctx context.Context, headers map[string]string, ourTunnelUp bool) (how string, status int, body []byte, err error) {
+	for _, way := range apiDirectWays(apiMirrorFirst(time.Now()), apiDebugOverride(), ourTunnelUp) {
+		base := way.base()
+		if base == "" {
+			continue // no mirror built in
+		}
+		if how != "" {
+			turnLog("[Server Creds] %s failed (%v) — %s", how, err, way)
+		}
+		how = way.String()
+		status, body, err = serverCredsDirect(ctx, base+serverCredsPath, headers)
+		if err != nil && way == apiWayMirror {
+			// Its errors name the host the source keeps masked, and the start's
+			// error carries them on.
+			err = errors.New(dnstun.RedactMirror(err.Error()))
+		}
+		if ctx.Err() != nil {
+			return how, 0, nil, ctx.Err()
+		}
+		if way == apiWayPrimary {
+			apiNotePrimary(err == nil, time.Now())
+		}
+		if err == nil {
+			return how, status, body, nil
+		}
+	}
+	if how == "" {
+		return "direct", 0, nil, errAPIDirectSkipped
+	}
+	return how, 0, nil, err
 }
 
 // serverCredsResponse is the bot's answer (api_v1_turn_creds, main.py). The

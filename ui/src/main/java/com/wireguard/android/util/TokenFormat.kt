@@ -32,7 +32,10 @@ object TokenFormat {
     /** `?token=…` out of a deeplink. Bot links (`t.me/…?start=…`) never carry a token. */
     private val QUERY_PARAM = Regex("[?&]token=([^&#\\s]+)")
 
-    /** Hosts whose links carry the token in the path: `/open/<t>`, `/api/v1/init/<t>`. Mirrors ApiClient.BASE_URL. */
+    /**
+     * Hosts whose links carry the token in the path: `/open/<t>`, `/api/v1/init/<t>`. The API's
+     * own address (ApiRoute.PRIMARY_BASE): the bot's links never name the mirror.
+     */
     private val SERVICE_HOSTS = setOf("key.shadowgate.online")
 
     private val HTTP_URL = Regex("^https?://([^/?#\\s]+)", RegexOption.IGNORE_CASE)

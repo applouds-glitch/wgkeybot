@@ -25,13 +25,27 @@ func TestBuiltinDecodes(t *testing.T) {
 	if b.EncMethod < 0 || b.EncMethod > 5 {
 		t.Errorf("method %d", b.EncMethod)
 	}
-	if len(b.Resolvers) != 10 {
-		t.Errorf("%d resolvers, want the 10 best", len(b.Resolvers))
+	// Every resolver that passed all three runs on the Pixel over a hotspot on
+	// 2026-12-03, fastest first: the ten the app started with, then 23 more
+	// (2026-12-05).
+	if len(b.Resolvers) != 33 {
+		t.Errorf("%d resolvers, want the 33 that passed every run", len(b.Resolvers))
 	}
 	for i, r := range b.Resolvers {
 		if _, err := netip.ParseAddr(r); err != nil {
 			t.Errorf("resolver %d is not an IP", i)
 		}
+	}
+	if gate, err := BuiltinGate(); err != nil {
+		t.Errorf("gate: %v", err)
+	} else if ap, err := netip.ParseAddrPort(gate); err != nil || !ap.Addr().IsGlobalUnicast() || ap.Addr().IsPrivate() {
+		t.Error("the gate is not a public IP:port")
+	}
+	// Our API's mirror (2026-12-05): a bare host name, no scheme or path.
+	if m, err := BuiltinMirror(); err != nil {
+		t.Errorf("mirror: %v", err)
+	} else if !strings.Contains(m, ".") || strings.ContainsAny(m, ":/") {
+		t.Error("the mirror is not a host name")
 	}
 	if _, err := clientConfig(b, 18130); err != nil {
 		t.Errorf("the built-in tunnel is no usable config: %v", err)
@@ -53,6 +67,13 @@ func TestBuiltinDoesNotShowInTheSource(t *testing.T) {
 		src = append(src, p...)
 	}
 	values := append(append([]string{b.EncryptionKey}, b.Domains...), b.Resolvers...)
+	gate, _ := BuiltinGate()
+	if ap, err := netip.ParseAddrPort(gate); err == nil {
+		values = append(values, ap.Addr().String())
+	}
+	if m, err := BuiltinMirror(); err == nil {
+		values = append(values, m)
+	}
 	for i, v := range values {
 		if bytes.Contains(src, []byte(v)) {
 			t.Errorf("value %d is in the source as plain text", i)
@@ -123,8 +144,50 @@ func TestRedactBuiltinHidesTheValuesInALogLine(t *testing.T) {
 			t.Errorf("no %q in the line", want)
 		}
 	}
+	gate, _ := BuiltinGate()
+	gateIP := netip.MustParseAddrPort(gate).Addr().String()
+	if got := RedactBuiltin("New SOCKS5 TCP CONNECT to " + gate + ", Stream ID: 1"); strings.Contains(got, gateIP) ||
+		!strings.Contains(got, "<gate>:") {
+		t.Error("the gate's address is still in the line")
+	}
+	mirror, _ := BuiltinMirror()
+	if got := RedactBuiltin("dial tcp: lookup " + strings.ToUpper(mirror) + ": no such host"); strings.Contains(strings.ToLower(got), strings.ToLower(mirror)) ||
+		!strings.Contains(got, "lookup <mirror>:") {
+		t.Error("the mirror is still in the line")
+	}
 	// A longer address that merely contains a built-in one is another host.
 	if !strings.Contains(got, "other 1"+b.Resolvers[1]) {
 		t.Error("an address containing a built-in one was redacted")
+	}
+}
+
+// Every line the library logs goes through RedactMirror: it renames the
+// mirror and nothing of the tunnel's, whose resolvers may be any network's own.
+func TestRedactMirrorRenamesOnlyTheMirror(t *testing.T) {
+	b, _ := Builtin()
+	mirror, _ := BuiltinMirror()
+	line := "[DNS] Trying server 0 (0, " + b.Resolvers[0] + ") for " + strings.ToUpper(mirror) + "; " + b.Domains[0]
+	got := RedactMirror(line)
+	if strings.Contains(strings.ToLower(got), strings.ToLower(mirror)) || !strings.Contains(got, " for <mirror>;") {
+		t.Error("the mirror is still in the line")
+	}
+	if !strings.Contains(got, b.Resolvers[0]) || !strings.Contains(got, b.Domains[0]) {
+		t.Error("RedactMirror renamed more than the mirror")
+	}
+	if RedactMirror("nothing here") != "nothing here" {
+		t.Error("a line without the mirror changed")
+	}
+}
+
+func TestValidMirrorHost(t *testing.T) {
+	for _, h := range []string{"a.example", "api-2.cdn.example.org", "X1.EXAMPLE"} {
+		if !ValidMirrorHost(h) {
+			t.Errorf("%q refused", h)
+		}
+	}
+	for _, h := range []string{"", "example", "https://a.example", "a.example:443", "a.example/x", "-a.example", "a..example", "a.example."} {
+		if ValidMirrorHost(h) {
+			t.Errorf("%q taken", h)
+		}
 	}
 }

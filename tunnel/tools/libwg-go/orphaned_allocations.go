@@ -122,7 +122,7 @@ func releaseSettleRetry() time.Duration {
 }
 
 type relayIdentity struct {
-	user  string // TURN username: one VK identity
+	user  string // TURN username: one credential; VK's quota counts its account (vkAccountOf)
 	relay string // TURN server address
 }
 

@@ -31,6 +31,14 @@ type builtinTunnel struct {
 	Key       string   `json:"key"`
 	Method    int      `json:"method"`
 	Resolvers []string `json:"resolvers"`
+	// Gate is the reserve connection's way out of the tunnel (dnstun-gate):
+	// IP:port on the tunnel server's host, which its SOCKS5 exit reaches.
+	Gate string `json:"gate"`
+	// Mirror is the host name of our API's second address, the same server
+	// behind a CDN (api_route.go in the library, ApiRoute in the app; since
+	// 2026-12-05). Kept here, masked, so that the source does not name it
+	// either (the user's call, 2026-12-05).
+	Mirror string `json:"mirror"`
 }
 
 // MaskBuiltin XORs data with a stream derived from seed; masking twice gives
@@ -78,6 +86,59 @@ func Builtin() (Config, error) {
 	}, nil
 }
 
+// BuiltinGate is the address of the built-in tunnel's gate (dnstun-gate), the
+// SOCKS5 target of the app's reserve connection.
+func BuiltinGate() (string, error) {
+	b, err := builtinOnce()
+	if err != nil {
+		return "", err
+	}
+	if _, err := netip.ParseAddrPort(b.Gate); err != nil {
+		return "", errors.New("dnstun: built-in tunnel has no gate")
+	}
+	return b.Gate, nil
+}
+
+// mirrorHost is what a mirror host name may look like: labels of letters,
+// digits and hyphens, at least one dot, no scheme, port or path.
+var mirrorHost = regexp.MustCompile(`^(?i)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
+
+// ValidMirrorHost says whether h can be the mirror's host name.
+func ValidMirrorHost(h string) bool { return mirrorHost.MatchString(h) }
+
+// BuiltinMirror is the host name of our API's mirror (see builtinTunnel).
+func BuiltinMirror() (string, error) {
+	b, err := builtinOnce()
+	if err != nil {
+		return "", err
+	}
+	if !ValidMirrorHost(b.Mirror) {
+		return "", errors.New("dnstun: built-in tunnel has no mirror")
+	}
+	return b.Mirror, nil
+}
+
+// RedactMirror replaces the API mirror's host name, in any case, with
+// "<mirror>" and touches nothing else: every line the library logs goes
+// through it (AndroidLogger), since a resolver or a dial names the host it
+// was asked for. RedactBuiltin is for the tunnel client's own lines, whose
+// resolver addresses it renames too.
+func RedactMirror(line string) string {
+	re := mirrorRedaction()
+	if re == nil {
+		return line
+	}
+	return re.ReplaceAllLiteralString(line, "<mirror>")
+}
+
+var mirrorRedaction = sync.OnceValue(func() *regexp.Regexp {
+	m, err := BuiltinMirror()
+	if err != nil {
+		return nil
+	}
+	return regexp.MustCompile(`(?i)` + regexp.QuoteMeta(m))
+})
+
 // WithBuiltin completes c from the built-in tunnel: with no domains of its
 // own c takes the built-in server (domains, key, method), and the built-in
 // resolvers always follow c's own, which the app makes the current network's
@@ -118,9 +179,11 @@ func resolverIdentity(r string) string {
 	return r
 }
 
-// RedactBuiltin replaces the built-in domain and resolvers in a log line with
-// stand-ins: the domain with "<tunnel>", resolver i with "builtin#i" (its
-// place in the built-in list, so a journal still tells them apart). The client
+// RedactBuiltin replaces the built-in domain, resolvers and gate in a log line
+// with stand-ins: the domain with "<tunnel>", resolver i with "builtin#i" (its
+// place in the built-in list, so a journal still tells them apart), the gate's
+// address with "<gate>" (the client logs each SOCKS5 CONNECT's target), the
+// API's mirror with "<mirror>" (a failed request to it names the host). The client
 // logs both (session.go: "Session init attempt with <domain> and resolver
 // <resolver>"), and the journal export would otherwise hand out what the
 // source masks.
@@ -143,6 +206,12 @@ var builtinRedaction = sync.OnceValues(func() (*regexp.Regexp, map[string]string
 	}
 	for i, r := range b.Resolvers {
 		names[strings.ToLower(r)] = fmt.Sprintf("builtin#%d", i+1)
+	}
+	if ap, err := netip.ParseAddrPort(b.Gate); err == nil {
+		names[strings.ToLower(ap.Addr().String())] = "<gate>"
+	}
+	if ValidMirrorHost(b.Mirror) {
+		names[strings.ToLower(b.Mirror)] = "<mirror>"
 	}
 	values := make([]string, 0, len(names))
 	for v := range names {

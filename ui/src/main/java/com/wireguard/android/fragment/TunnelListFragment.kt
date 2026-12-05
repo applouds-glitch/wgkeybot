@@ -19,6 +19,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -46,6 +47,7 @@ import com.wireguard.android.model.ObservableTunnel
 import com.wireguard.android.model.TunnelManager
 import com.wireguard.android.util.ApiClient
 import com.wireguard.android.util.AuthStore
+import com.wireguard.android.util.AutoRefreshPolicy
 import com.wireguard.android.util.ErrorMessages
 import com.wireguard.android.util.SplitTunnelPreset
 import com.wireguard.android.util.QuantityFormatter
@@ -66,10 +68,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.wireguard.android.backend.GoBackend
+import com.wireguard.android.turn.ConnectionMode
 import com.wireguard.android.turn.CredentialSource
+import com.wireguard.android.turn.DnsOffer
+import com.wireguard.android.turn.RelaysUnanswered
 import com.wireguard.android.turn.TurnConfigProcessor
 import com.wireguard.android.turn.TurnProxyManager
 import com.wireguard.android.turn.TurnStartFatal
+import com.wireguard.android.turn.TurnVkUnreachable
 import com.wireguard.android.turn.VkAccount
 import com.wireguard.android.util.ConnectionImport
 import com.wireguard.android.util.ConnectionImportErrors
@@ -306,11 +312,18 @@ class TunnelListFragment : BaseFragment() {
      * question to the user — sign in now? — and everything else a snackbar.
      */
     private fun showConnectError(e: Throwable) {
+        // The relays answered neither over UDP nor over TCP on this network, or VK
+        // does not answer on it at all: the DNS mode is the way left (DnsOffer).
+        dnsOfferReason(e)?.let {
+            showDnsOffer(it)
+            return
+        }
         // Our server gave no access (CredentialSource = server): the way out is
         // the user's own VK account, offered here as the server is offered below.
         val serverFailure = generateSequence(e) { it.cause }.filterIsInstance<TurnStartFatal>().firstOrNull {
             it.code == TurnProxyManager.START_SERVER_CREDS_UNAUTHORIZED ||
-                it.code == TurnProxyManager.START_SERVER_CREDS_UNAVAILABLE
+                it.code == TurnProxyManager.START_SERVER_CREDS_UNAVAILABLE ||
+                it.code == TurnProxyManager.START_SERVER_UNREACHABLE
         }
         if (serverFailure != null) {
             MaterialAlertDialogBuilder(requireContext())
@@ -346,6 +359,43 @@ class TunnelListFragment : BaseFragment() {
             // access; the connect is tried again on it.
             .setNeutralButton(R.string.wgk_vk_auth_use_server) { _, _ ->
                 CredentialSource.choose(requireContext(), CredentialSource.Source.SERVER)
+                toggleWgKeybot()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun dnsOfferReason(e: Throwable): DnsOffer.Reason? {
+        val chain = generateSequence(e) { it.cause }.toList()
+        val reason = when {
+            chain.any { it is TurnVkUnreachable } -> DnsOffer.Reason.VK_UNREACHABLE
+            chain.any { it is RelaysUnanswered } -> DnsOffer.Reason.RELAYS_UNANSWERED
+            else -> return null
+        }
+        val context = requireContext()
+        val offer = DnsOffer.shouldOffer(
+            reason,
+            DnsOffer.failures(context),
+            Application.getTurnProxyManager().physicalNetworkHandle,
+            System.currentTimeMillis(),
+            dnsOffered = ConnectionMode.isOffered(ConnectionMode.Mode.DNS),
+            modeInEffect = ConnectionMode.inEffect(context),
+        )
+        return reason.takeIf { offer }
+    }
+
+    /** The DNS mode, offered with what it costs; taken, it connects at once. */
+    private fun showDnsOffer(reason: DnsOffer.Reason) {
+        val why = getString(
+            if (reason == DnsOffer.Reason.VK_UNREACHABLE) R.string.wgk_dns_offer_vk else R.string.wgk_dns_offer_relays
+        )
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.wgk_dns_offer_title)
+            .setMessage(why + "\n\n" + getString(R.string.wgk_dns_offer_body))
+            .setPositiveButton(R.string.wgk_dns_offer_switch) { _, _ ->
+                ConnectionMode.setMode(requireContext(), ConnectionMode.Mode.DNS)
+                // The gear shows a mode other than the standard one in its colour.
+                activity?.invalidateOptionsMenu()
                 toggleWgKeybot()
             }
             .setNegativeButton(android.R.string.cancel, null)
@@ -1120,7 +1170,12 @@ class TunnelListFragment : BaseFragment() {
 
     // ── Refresh config ─────────────────────────────────────────────────────────
 
-    private fun refreshConfig(manual: Boolean = true) {
+    /**
+     * [newVersion]: the fetch a new version makes at its first launch
+     * ([AutoRefreshPolicy]). Unasked and made off the tunnel too, so a failure
+     * shows nothing and waits for the tunnel instead.
+     */
+    private fun refreshConfig(manual: Boolean = true, newVersion: Boolean = false) {
         if (vm.refreshInProgress) return
         val auth = AuthStore.getInstance(requireContext())
         if (!manual && !auth.isAutoRefreshEnabled()) return
@@ -1134,7 +1189,7 @@ class TunnelListFragment : BaseFragment() {
             try {
                 val resp = withContext(Dispatchers.IO) { ApiClient.getConfig(accessToken) }
                 auth.saveSubscriptionExpiresAt(resp.subscriptionExpiresAt)
-                auth.saveLastRefreshTime()
+                auth.saveRefreshed()
 
                 // Manual refresh applies immediately (reconnects if up) and confirms
                 // with a snackbar. Auto-refresh only persists the new config — it never
@@ -1165,7 +1220,15 @@ class TunnelListFragment : BaseFragment() {
                 // throws there, out of a coroutine already cancelled, and nothing
                 // catches that: the process died, and the VPN service with it.
                 if (e is CancellationException) throw e
-                showSnackbar(getString(R.string.wgk_refresh_error_format, e.message ?: ""))
+                if (newVersion) {
+                    // The kind only: a message may name the host.
+                    Log.i(TAG, "config fetch for the new version failed: ${e.javaClass.simpleName}")
+                    // Off the tunnel the API may be out of reach: through it once it
+                    // is up. A failure through the tunnel itself waits for the next launch.
+                    if (vm.uiState.value.state != TunnelState.Connected) vm.pendingAutoRefresh = true
+                } else {
+                    showSnackbar(getString(R.string.wgk_refresh_error_format, e.message ?: ""))
+                }
             } finally {
                 stopRefreshAnim()
                 vm.refreshInProgress = false
@@ -1179,17 +1242,26 @@ class TunnelListFragment : BaseFragment() {
             .joinToString("") { "%02x".format(it) }
 
     private fun checkAutoRefresh(auth: AuthStore) {
-        if (!auth.isAutoRefreshEnabled()) {
-            vm.pendingAutoRefresh = false
-            return
+        val enabled = auth.isAutoRefreshEnabled()
+        val due = AutoRefreshPolicy.due(
+            enabled = enabled,
+            fetchedByVersion = auth.getConfigFetchedByVersion(),
+            currentVersion = BuildConfig.VERSION_CODE,
+            newVersionTried = newVersionRefreshTried,
+            sinceLastMs = System.currentTimeMillis() - auth.getLastRefreshTime(),
+            connected = vm.uiState.value.state == TunnelState.Connected,
+        )
+        when (due) {
+            AutoRefreshPolicy.Due.NO -> if (!enabled) vm.pendingAutoRefresh = false
+            AutoRefreshPolicy.Due.NEW_VERSION -> {
+                newVersionRefreshTried = true
+                Log.i(TAG, "config not fetched by version ${BuildConfig.VERSION_CODE} yet: fetching it")
+                refreshConfig(manual = false, newVersion = true)
+            }
+            AutoRefreshPolicy.Due.NOW -> refreshConfig(manual = false)
+            // The deferred refresh: see the uiState collector.
+            AutoRefreshPolicy.Due.WHEN_CONNECTED -> vm.pendingAutoRefresh = true
         }
-        val elapsed = System.currentTimeMillis() - auth.getLastRefreshTime()
-        if (elapsed < 12 * 60 * 60 * 1000L) return
-        // The config server may be unreachable while disconnected (DPI block), so
-        // fetch through the tunnel: refresh now if a handshake is already up,
-        // otherwise defer until we reach Connected (see uiState collector).
-        if (vm.uiState.value.state == TunnelState.Connected) refreshConfig(manual = false)
-        else vm.pendingAutoRefresh = true
     }
 
     private fun toggleAutoRefresh() {
@@ -1258,7 +1330,7 @@ class TunnelListFragment : BaseFragment() {
     private suspend fun finishConfigUpdate(tunnel: ObservableTunnel, reconnect: Boolean, showFeedback: Boolean) {
         recordConfigLoaded()
         refreshButtonState()
-        // A new config may bring or take away the reserve mode (ConnectionMode.isOffered),
+        // A new config may bring or take away a mode (ConnectionMode.isOffered),
         // which the phone's gear shows in its colour.
         activity?.invalidateOptionsMenu()
         if (reconnect && tunnel.state == Tunnel.State.UP) {
@@ -1709,6 +1781,14 @@ class TunnelListFragment : BaseFragment() {
         fun requestConfigRefresh() {
             refreshOnResume = true
         }
+
+        /**
+         * This version's first fetch of the config was tried in this process
+         * ([AutoRefreshPolicy]): once per launch, not at every return to the screen.
+         */
+        @Volatile
+        private var newVersionRefreshTried = false
+
         private const val TAG_SPLIT_WIZARD = "split_wizard"
         private const val TAG_VK_ACCESS_WIZARD = "vk_access_wizard"
 

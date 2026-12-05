@@ -219,8 +219,9 @@ func runWorker(ctx context.Context, cfg WorkerGroupConfig, s *stream, stagger ti
 	}
 
 	var st workerBackoff
-	defer leaveTheDark(s) // dark_scout.go
-	credFailStreak := 0   // consecutive credential fetches that failed for any reason
+	defer leaveTheDark(s)  // dark_scout.go
+	defer leavePeerLine(s) // peer_silence.go
+	credFailStreak := 0    // consecutive credential fetches that failed for any reason
 	for {
 		// Parked while there is no physical network at all (network_availability.go).
 		if !waitForNetwork(ctx) {
@@ -358,6 +359,9 @@ type workerBackoff struct {
 	// scouting: the next attempt is this worker's turn to dial a dark path
 	// (dark_scout.go).
 	scouting bool
+	// peerScouting: the next attempt is this worker's turn to dial while the
+	// peer is silent behind the relays (peer_silence.go).
+	peerScouting bool
 }
 
 // reset ends the streak: the next failure starts a new one, on any relay.
@@ -408,6 +412,22 @@ func (s *stream) attemptOnce(ctx context.Context, cfg WorkerGroupConfig, user, p
 		return s.parkInTheDark(ctx, attempt, st)
 	}
 
+	// The same for a peer silent behind relays that answer (peer_silence.go):
+	// a scout turn lost meanwhile waits again, and a worker back from its wait
+	// while the peer is known to be silent waits in line instead of taking
+	// another allocation.
+	peerAtStart := peerSilenceEpoch()
+	peerScout := st.peerScouting
+	st.peerScouting = false
+	if peerScout {
+		if !peerScoutDials(s, time.Now()) {
+			return s.parkWhilePeerSilent(ctx, attempt, peerAtStart, st)
+		}
+	} else if !scouted && peerSilenceHolds(peerAtStart) {
+		turnLog("[WORKER %d] the server is silent behind the relays — waiting in line instead of allocating", s.id)
+		return s.parkWhilePeerSilent(ctx, attempt, peerAtStart, st)
+	}
+
 	// Just moved off a rested relay: the head the move picked first, the relays
 	// losing in that window last (relay_move.go).
 	now := time.Now()
@@ -423,9 +443,16 @@ func (s *stream) attemptOnce(ctx context.Context, cfg WorkerGroupConfig, user, p
 	proven := nextPathProof(attempt.overTCP)
 	ownProofs := s.pathProofs.Load()
 	heardAtStart := relayHeardMark(attempt.overTCP) // dark_scout.go
+	s.peerSilentBehind.Store(nil)
 	runErr := s.runWithCreds(runCtx, user, pass, ordered, attemptCfg)
 	endRun()
 	sessionDur := time.Since(start)
+	if behind := s.peerSilentBehind.Swap(nil); behind != nil {
+		notePeerSilentBehind(*behind, peerAtStart, time.Now())
+	}
+	if peerScout {
+		peerScoutDone(s, start, time.Now())
+	}
 	if scouted {
 		darkScoutDone(s, attempt.overTCP, start, time.Now(),
 			ctx.Err() == nil && !attempt.moved() && s.pathProofs.Load() == ownProofs &&
@@ -502,9 +529,17 @@ func (s *stream) attemptOnce(ctx context.Context, cfg WorkerGroupConfig, user, p
 			s.id, quota, silent)
 	}
 	// Unless it is a 486 the breaker holds minting against: a relay refusing
-	// fresh credentials is not cured by another one (quota_breaker.go).
+	// fresh credentials is not cured by another one (quota_breaker.go). Nor a
+	// 486 on our server's credential from relays that hold our own allocations
+	// on it: that quota frees itself, and the server gives a device few
+	// credentials a day (server_creds_quota.go). Either way the credential
+	// stays current, and the worker sits out the quota cooldown below.
 	if !graced && classifyCredError(runErr) && !quotaRefusalPausesMinting(runErr, cfg.GroupID, user, time.Now()) {
-		refreshGroupCreds(cfg.GroupID, user)
+		if why, keep := keepServerCredsOnQuota(runErr, user, ordered, time.Now()); keep {
+			noteServerCredsKept(s.id, user, why, time.Now())
+		} else {
+			refreshGroupCreds(cfg.GroupID, user)
+		}
 	}
 
 	// A session that stayed up for a while was healthy; treat its drop as a
@@ -589,6 +624,16 @@ func (s *stream) attemptOnce(ctx context.Context, cfg WorkerGroupConfig, user, p
 			// Not cut short by a change of transport: the quota is the
 			// credential's on the relay, however the relay is reached.
 			wakeable = false
+		}
+	}
+	// A handshake failed behind relays that answer while the peer is silent
+	// behind them: no redial at all until it answers, but the scout's
+	// (peer_silence.go). Each redial would be another allocation that cannot
+	// carry anything.
+	if wakeable && errors.Is(runErr, errDataPlaneHandshake) {
+		if silent, why := findsPeerSilent(cfg.PeerAddr.String(), len(addrs), peerAtStart, start, time.Now()); silent {
+			turnErrorLog("[WORKER %d] Error (streak %d): %v → parked: %s", s.id, st.failStreak, runErr, why)
+			return s.parkWhilePeerSilent(ctx, attempt, peerAtStart, st)
 		}
 	}
 	// Into a path that is dark still, no redial at all until it is back (but

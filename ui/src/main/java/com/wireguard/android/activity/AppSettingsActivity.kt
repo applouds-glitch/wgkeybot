@@ -258,12 +258,17 @@ class AppSettingsActivity : AppCompatActivity() {
         binding.wgkChoiceStandard.apply {
             wgkChoiceTitle.setText(R.string.wgk_connection_mode_standard_value)
             wgkChoiceDesc.setText(R.string.wgk_connection_mode_standard_desc)
-            wgkChoiceRoot.setOnClickListener { setConnectionMode(reserve = false) }
+            wgkChoiceRoot.setOnClickListener { setConnectionMode(ConnectionMode.Mode.STANDARD) }
         }
-        binding.wgkChoiceReserve.apply {
-            wgkChoiceTitle.setText(R.string.wgk_connection_mode_reserve_value)
-            wgkChoiceDesc.setText(R.string.wgk_connection_mode_reserve_desc)
-            wgkChoiceRoot.setOnClickListener { setConnectionMode(reserve = true) }
+        binding.wgkChoiceCompatible.apply {
+            wgkChoiceTitle.setText(R.string.wgk_connection_mode_compatible_value)
+            wgkChoiceDesc.setText(R.string.wgk_connection_mode_compatible_desc)
+            wgkChoiceRoot.setOnClickListener { setConnectionMode(ConnectionMode.Mode.COMPATIBLE) }
+        }
+        binding.wgkChoiceDns.apply {
+            wgkChoiceTitle.setText(R.string.wgk_connection_mode_dns_value)
+            wgkChoiceDesc.setText(R.string.wgk_connection_mode_dns_desc)
+            wgkChoiceRoot.setOnClickListener { setConnectionMode(ConnectionMode.Mode.DNS) }
         }
         renderConnectionMode()
     }
@@ -299,23 +304,31 @@ class AppSettingsActivity : AppCompatActivity() {
         }
     }
 
-    private fun setConnectionMode(reserve: Boolean) {
-        if (ConnectionMode.isReserve(this) == reserve) return
-        ConnectionMode.setReserve(this, reserve)
+    private fun setConnectionMode(mode: ConnectionMode.Mode) {
+        if (ConnectionMode.mode(this) == mode) return
+        ConnectionMode.setMode(this, mode)
         renderConnectionMode()
     }
 
     private fun renderConnectionMode() {
-        // No choice to show for a config without a reserve mode (SRTP).
-        val offered = ConnectionMode.isOffered()
-        binding.wgkConnectionSection.isVisible = offered
+        // A mode the config cannot use is not offered (ConnectionMode.isOffered),
+        // and with only the standard one left there is no choice to show (SRTP).
+        val compatible = ConnectionMode.isOffered(ConnectionMode.Mode.COMPATIBLE)
+        val dns = ConnectionMode.isOffered(ConnectionMode.Mode.DNS)
+        binding.wgkConnectionSection.isVisible = compatible || dns
+        binding.wgkChoiceCompatible.root.isVisible = compatible
+        binding.wgkChoiceDns.root.isVisible = dns
+        binding.wgkChoiceDnsDivider?.isVisible = dns
         renderTvSections()
-        if (!offered) return
-        val reserve = ConnectionMode.isReserve(this)
-        binding.wgkChoiceStandard.select(!reserve, R.color.wgk_primary)
-        // The reserve transport is the non-default one, and it says so in warning
-        // colour everywhere it shows: here, and on the gear in the main toolbar.
-        binding.wgkChoiceReserve.select(reserve, R.color.wgk_warning)
+        if (!compatible && !dns) return
+        // What the next connect uses: a mode chosen for another config shows as
+        // the standard one it falls back to.
+        val mode = ConnectionMode.inEffect(this)
+        binding.wgkChoiceStandard.select(mode == ConnectionMode.Mode.STANDARD, R.color.wgk_primary)
+        // The other modes are the non-default ones, and they say so in warning
+        // colour everywhere they show: here, and on the gear in the main toolbar.
+        binding.wgkChoiceCompatible.select(mode == ConnectionMode.Mode.COMPATIBLE, R.color.wgk_warning)
+        binding.wgkChoiceDns.select(mode == ConnectionMode.Mode.DNS, R.color.wgk_warning)
     }
 
     // ── Relay transport ────────────────────────────────────────────────────────
@@ -880,7 +893,7 @@ class AppSettingsActivity : AppCompatActivity() {
         b.wgkTvSettingsBack?.setOnClickListener { finish() }
         tvSections = listOfNotNull(
             tvSection(b.wgkTvSectionMode, b.wgkTvPaneMode, R.string.wgk_connection_mode_title,
-                b.wgkChoiceStandard.root, b.wgkChoiceReserve.root),
+                b.wgkChoiceStandard.root, b.wgkChoiceCompatible.root, b.wgkChoiceDns.root),
             tvSection(b.wgkTvSectionTransport, b.wgkTvPaneTransport, R.string.wgk_relay_transport_title,
                 b.wgkTransportAuto.root, b.wgkTransportUdp.root, b.wgkTransportTcp.root),
             tvSection(b.wgkTvSectionVkAccount, b.wgkTvPaneVkAccount, R.string.wgk_vk_access_title,
@@ -945,10 +958,11 @@ class AppSettingsActivity : AppCompatActivity() {
     private fun renderTvSections() {
         if (tvSections.isEmpty()) return
         val b = binding
-        b.wgkTvSectionMode?.wgkTvSectionValue?.setText(
-            if (ConnectionMode.isReserve(this)) R.string.wgk_connection_mode_reserve_value
-            else R.string.wgk_connection_mode_standard_value
-        )
+        b.wgkTvSectionMode?.wgkTvSectionValue?.setText(when (ConnectionMode.inEffect(this)) {
+            ConnectionMode.Mode.STANDARD -> R.string.wgk_connection_mode_standard_value
+            ConnectionMode.Mode.COMPATIBLE -> R.string.wgk_connection_mode_compatible_value
+            ConnectionMode.Mode.DNS -> R.string.wgk_connection_mode_dns_value
+        })
         b.wgkTvSectionTransport?.wgkTvSectionValue?.setText(when (RelayTransport.mode(this)) {
             RelayTransport.Mode.AUTO -> R.string.wgk_relay_transport_auto_value
             RelayTransport.Mode.UDP -> R.string.wgk_relay_transport_udp_value

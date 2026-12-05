@@ -168,6 +168,7 @@ func wgSetSystemDns(dnsC *C.char) {
 		}
 	}
 	InitSystemDns(servers)
+	noteSystemDNS(servers)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -221,6 +222,11 @@ type stream struct {
 	// were hearing (relay_heard_by_others.go); from flowFailsBeforeAvoid on it
 	// dials that relay last.
 	flowFails atomic.Pointer[flowFailRun]
+	// peerSilentBehind is the relay of the attempt's session if its handshake
+	// failed after the relay granted the peer permission: evidence that the
+	// peer is silent (peer_silence.go). Set by runWithCreds, taken by
+	// attemptOnce.
+	peerSilentBehind atomic.Pointer[string]
 	// user is the TURN username the attempt dials with, for a move off a
 	// rested relay to tell where the credential has room (relay_move.go). Set
 	// and cleared by attemptOnce.
@@ -1792,14 +1798,10 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	turnPort := int(turnPortC)
 	peerType := C.GoString(peerTypeC)
 	watchdogTimeout := int(watchdogTimeoutC)
-	extraRelays, badRelays := parseExtraRelays(C.GoString(extraRelaysC))
-	if len(badRelays) > 0 {
-		turnLog("[PROXY] ExtraRelays: skipping %v — not an IP address with an optional port", badRelays)
-	}
+	// wgSetCredsSource has named this start's credential source already: with
+	// our server's credentials the config's extras are dropped here.
+	extraRelays := startExtraRelays(C.GoString(extraRelaysC))
 	setExtraRelaysConfigured(extraRelays)
-	if len(extraRelays) > 0 {
-		turnLog("[PROXY] Extra relays carry the streams, each link's own are the reserve behind them: %v", extraRelays)
-	}
 
 	// ── WRAP key parsing ──────────────────────────────────────────────────────
 	var wrapKey []byte
@@ -1945,6 +1947,7 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	var ownNetworkFails int32  // groups whose fetch found this network carrying nothing to VK
 	var serverRefused int32    // set to 1 if our server will not serve the app's session
 	var serverEmpty int32      // groups our server gave no credential this time
+	var serverSilent int32     // of those, groups that got no answer from it at all
 	for i, lk := range links {
 		prefetchWg.Add(1)
 		go func(groupID int, link string) {
@@ -1957,6 +1960,9 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 						turnErrorLog("[PROXY] Pre-fetch group %d: our server refuses the app's session — aborting", groupID)
 					} else if errors.Is(prefetchErr, errServerCredsUnavailable) {
 						atomic.AddInt32(&serverEmpty, 1)
+						if errors.Is(prefetchErr, errServerUnreachable) {
+							atomic.AddInt32(&serverSilent, 1)
+						}
 						turnErrorLog("[PROXY] Pre-fetch group %d: no credential from our server: %v", groupID, prefetchErr)
 					} else if errors.Is(prefetchErr, errVKAccountBanned) {
 						atomic.StoreInt32(&accountBanned, 1)
@@ -1995,8 +2001,12 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	// the whole startup window, and the app another stream count after that —
 	// a minute to learn what is known now.
 	if atomic.LoadInt32(&prefetchOk) == 0 && int(atomic.LoadInt32(&serverEmpty)) == len(links) && ctx.Err() == nil {
-		turnErrorLog("[PROXY] Our server gave no credential to any group — aborting startup")
 		cancel()
+		if atomic.LoadInt32(&serverSilent) == atomic.LoadInt32(&serverEmpty) {
+			turnErrorLog("[PROXY] Our server could not be reached for any group — aborting startup")
+			return startServerUnreachable
+		}
+		turnErrorLog("[PROXY] Our server gave no credential to any group — aborting startup")
 		return startServerCredsUnavailable
 	}
 	if atomic.LoadInt32(&accountBanned) == 1 {

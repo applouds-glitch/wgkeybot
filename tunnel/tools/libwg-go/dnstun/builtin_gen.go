@@ -3,7 +3,7 @@
 // builtin_gen writes builtin_data.go, the masked built-in tunnel (builtin.go).
 // The tunnel comes as JSON on stdin, so that it is never a file of its own:
 //
-//	{"domains":["…"],"key":"…","method":2,"resolvers":["IP", …]}
+//	{"domains":["…"],"key":"…","method":2,"resolvers":["IP", …],"gate":"IP:port","mirror":"host"}
 //
 //	… | go run builtin_gen.go > builtin_data.go
 //
@@ -35,6 +35,8 @@ func main() {
 		Key       string   `json:"key"`
 		Method    int      `json:"method"`
 		Resolvers []string `json:"resolvers"`
+		Gate      string   `json:"gate"`
+		Mirror    string   `json:"mirror"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -47,6 +49,12 @@ func main() {
 	}
 	if t.Method < 0 || t.Method > 5 {
 		log.Fatal("method is 0..5")
+	}
+	if _, err := netip.ParseAddrPort(t.Gate); err != nil {
+		log.Fatal("gate is not IP:PORT")
+	}
+	if !dnstun.ValidMirrorHost(t.Mirror) {
+		log.Fatal("mirror is not a host name (no scheme, port or path)")
 	}
 	for i, r := range t.Resolvers {
 		if _, err := netip.ParseAddr(r); err != nil {

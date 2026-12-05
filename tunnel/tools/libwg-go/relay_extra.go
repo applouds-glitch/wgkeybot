@@ -131,6 +131,33 @@ func reserveSplit(order []string, reserve map[string]bool) int {
 	return len(order)
 }
 
+// startExtraRelays is the ExtraRelays a start goes with (wgTurnProxyStart): the
+// config's value, parsed, unless this start's credentials come from our server
+// (wgSetCredsSource). Then the relays that came with the credential — the
+// servers of its answer, the relays VK named for the call of the server's own
+// account (server_creds.go) — carry the streams alone, and the config's extras
+// are not dialed at all, not even as a reserve: the user's call, 2026-12-05.
+// The server knows which of its accounts it handed out on which relays (the
+// bot's turn_relays.py, turn-mintd's spread.go); a stream on a relay it did
+// not hand the credential out with would hold that account's quota there
+// unseen by it. Over the extras, the relays a VK sign-in or an anonymous join
+// gets are still the reserve behind them.
+func startExtraRelays(value string) []string {
+	extras, bad := parseExtraRelays(value)
+	if len(bad) > 0 {
+		turnLog("[PROXY] ExtraRelays: skipping %v — not an IP address with an optional port", bad)
+	}
+	if len(extras) == 0 {
+		return nil
+	}
+	if _, fromServer := serverCredsSource(); fromServer {
+		turnLog("[PROXY] Credentials from our server: the relays that come with them carry the streams, the config's ExtraRelays are not used: %v", extras)
+		return nil
+	}
+	turnLog("[PROXY] Extra relays carry the streams, each link's own are the reserve behind them: %v", extras)
+	return extras
+}
+
 // extraRelaysConfigured is the proxy's ExtraRelays as started, for the path
 // that has no WorkerGroupConfig at hand: the move of a session off a rested
 // relay (relay_rest.go), which picks the head among the session's relays.

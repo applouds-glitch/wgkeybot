@@ -365,8 +365,8 @@ public final class TurnBackend {
      * own (native server_creds.go) — with the app's access token and version
      * (X-App-Version), or anything else for VK: the anonymous flow, then the
      * account {@link #wgSetVkAccount} names. Set before every start; a start on
-     * the server's credentials returns -8 when the server refuses the session
-     * and -9 when it gave none.
+     * the server's credentials returns -8 when the server refuses the session,
+     * -9 when it gave none and -10 when it could not be reached at all.
      */
     public static native void wgSetCredsSource(String source, String accessToken, String appVersion);
 
@@ -410,6 +410,51 @@ public final class TurnBackend {
 
     /** Takes the DNS tunnel down at once instead of after its 30 s grace. */
     public static native void wgDnsTunnelClose();
+
+    /**
+     * The host name of our API's mirror (the same server behind a CDN), kept
+     * masked in the library beside the built-in DNS tunnel so that the source
+     * does not name it; "" when none is built in. The library must be loaded
+     * (GoBackend) before the call.
+     */
+    @Nullable
+    public static native String wgApiMirrorHost();
+
+    /** {@link #wgDnsTransportStart}: started; the tunnel comes up behind it. */
+    public static final int DNS_TRANSPORT_OK = 0;
+    /** {@link #wgDnsTransportStart}: the config has no TURN proxy server or no WRAP key. */
+    public static final int DNS_TRANSPORT_BAD_CONFIG = -1;
+    /** {@link #wgDnsTransportStart}: WireGuard's local port is taken. */
+    public static final int DNS_TRANSPORT_LISTEN = -2;
+    /** {@link #wgDnsTransportStart}: this build has no gate built in. */
+    public static final int DNS_TRANSPORT_NO_GATE = -3;
+
+    /**
+     * Starts the reserve connection (native dnstun_transport.go): WireGuard
+     * through the DNS tunnel and our gate to the config's TURN proxy server,
+     * with no VK relay, credential or account involved. {@code configJson} is
+     * {@code {local_port, peer, wrap_key, transport}}: WireGuard's endpoint
+     * 127.0.0.1:local_port, as for the TURN proxy; peer the config's
+     * {@code #@wgt:IPPort}; transport "udp", "tcp" or "auto" for the queries to
+     * the resolvers, which are the current network's (wgSetNetwork) and then
+     * the built-in ones. Returns once the port is bound — one of the
+     * DNS_TRANSPORT_* codes —, and keeps a stream up behind it until
+     * {@link #wgDnsTransportStop}: a new network replaces it at once.
+     */
+    public static native int wgDnsTransportStart(String configJson);
+
+    public static native void wgDnsTransportStop();
+
+    /** Replaces the reserve connection's stream with a new tunnel session. */
+    public static native void wgDnsTransportRestart();
+
+    /**
+     * The reserve connection as JSON: {@code {running, state, since_ms, via,
+     * last_error, sessions, up_bytes, down_bytes}}, state being "raising",
+     * "up", "waiting_network" or "backoff".
+     */
+    @Nullable
+    public static native String wgDnsTransportStatus();
 
     /**
      * The user has just unlocked the device: every native stream asks its relay

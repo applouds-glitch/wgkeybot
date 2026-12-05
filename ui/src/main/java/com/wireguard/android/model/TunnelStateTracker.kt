@@ -200,7 +200,7 @@ class TunnelStateTracker(private val context: Context) {
                         lastHandshakeMs = lastHandshakeMs,
                         firstHandshakeSeenMs = firstHandshakeMs,
                         hasNetwork = turn.hasPhysicalNetwork,
-                        readyStreams = if (ours) TurnBackend.wgTurnReadyStreams() else -1,
+                        readyStreams = if (ours) turn.readyStreams() else -1,
                         silentSeconds = if (ours) TurnBackend.wgTurnPathSilentSeconds() else -1,
                     )
                     // Which network is quiet, asked only when one is.

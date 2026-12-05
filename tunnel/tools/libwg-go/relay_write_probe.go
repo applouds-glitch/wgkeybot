@@ -85,6 +85,13 @@ func permissionGrantedIn(conn net.PacketConn) time.Duration {
 	return p.took
 }
 
+// granted reports whether the relay granted the peer permission: the first
+// write through it returned without an error. A handshake that failed after that
+// failed beyond the relay — on its path to the peer, or at the peer itself.
+func (p *relayWriteProbe) granted() bool {
+	return p.done.Load() && p.err == nil
+}
+
 // describe says what the first write through the relay tells about a handshake
 // that has just failed, as of now.
 func (p *relayWriteProbe) describe(now time.Time) string {

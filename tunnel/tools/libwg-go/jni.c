@@ -39,6 +39,11 @@ extern void wgSetCredsSource(const char *source, const char *token, const char *
 extern char *wgEnsureOwnVkCall(const char *cookie, const char *user_agent, const char *known_link, const char *known_user);
 extern char *wgDnsTunnelGet(const char *config, const char *url, const char *headers);
 extern void wgDnsTunnelClose(void);
+extern char *wgApiMirrorHost(void);
+extern int wgDnsTransportStart(const char *config);
+extern void wgDnsTransportStop(void);
+extern void wgDnsTransportRestart(void);
+extern char *wgDnsTransportStatus(void);
 extern int wgTetherStart(const char *bind_ip, int port, const char *dns_servers, const char *tunnel_addrs, const char *routing_dir, const char *direct_dns);
 extern void wgTetherStop(void);
 extern char *wgTetherStats(void);
@@ -759,9 +764,47 @@ JNIEXPORT jstring JNICALL Java_com_wireguard_android_backend_TurnBackend_wgDnsTu
 	return ret;
 }
 
+JNIEXPORT jstring JNICALL Java_com_wireguard_android_backend_TurnBackend_wgApiMirrorHost(JNIEnv *env, jclass c)
+{
+	char *result = wgApiMirrorHost();
+	if (!result)
+		return NULL;
+	jstring ret = (*env)->NewStringUTF(env, result);
+	free(result);
+	return ret;
+}
+
 JNIEXPORT void JNICALL Java_com_wireguard_android_backend_TurnBackend_wgDnsTunnelClose(JNIEnv *env, jclass c)
 {
 	wgDnsTunnelClose();
+}
+
+JNIEXPORT jint JNICALL Java_com_wireguard_android_backend_TurnBackend_wgDnsTransportStart(JNIEnv *env, jclass c, jstring config)
+{
+	char *config_str = dup_jstring(env, config);
+	int ret = wgDnsTransportStart(config_str ? config_str : "");
+	free(config_str);
+	return (jint)ret;
+}
+
+JNIEXPORT void JNICALL Java_com_wireguard_android_backend_TurnBackend_wgDnsTransportStop(JNIEnv *env, jclass c)
+{
+	wgDnsTransportStop();
+}
+
+JNIEXPORT void JNICALL Java_com_wireguard_android_backend_TurnBackend_wgDnsTransportRestart(JNIEnv *env, jclass c)
+{
+	wgDnsTransportRestart();
+}
+
+JNIEXPORT jstring JNICALL Java_com_wireguard_android_backend_TurnBackend_wgDnsTransportStatus(JNIEnv *env, jclass c)
+{
+	char *result = wgDnsTransportStatus();
+	if (!result)
+		return NULL;
+	jstring ret = (*env)->NewStringUTF(env, result);
+	free(result);
+	return ret;
 }
 
 JNIEXPORT void JNICALL Java_com_wireguard_android_backend_TurnBackend_wgTurnProxyStop(JNIEnv *env, jclass c)
