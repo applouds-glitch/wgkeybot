@@ -434,12 +434,17 @@ class AppSettingsActivity : AppCompatActivity() {
      * On a TV the row has a section and a pane of its own.
      */
     /**
-     * Where access to VK calls comes from ([CredentialSource]): the user's own VK
-     * account, recommended, or our server — the choice the main screen asked for
-     * once (VkAccessWizardFragment). Applies at the next connection. The VK
-     * account row below matters only with the first, and shows only with it.
+     * Where access to VK calls comes from ([CredentialSource]): a VK Teams guest,
+     * the default, with our server behind it; or the user's own VK account
+     * alone; or our server alone. Asked here only. Applies at the next
+     * connection. The VK account row below shows with the account only.
      */
     private fun bindCredentialSource() {
+        binding.wgkVkSourceTeams.apply {
+            wgkChoiceTitle.setText(R.string.wgk_vk_source_teams_value)
+            wgkChoiceDesc.setText(R.string.wgk_vk_source_teams_desc)
+            wgkChoiceRoot.setOnClickListener { setCredentialSource(CredentialSource.Source.TEAMS) }
+        }
         binding.wgkVkSourceAccount.apply {
             wgkChoiceTitle.setText(R.string.wgk_vk_source_account_value)
             wgkChoiceDesc.setText(R.string.wgk_vk_source_account_desc)
@@ -454,17 +459,18 @@ class AppSettingsActivity : AppCompatActivity() {
     }
 
     private fun setCredentialSource(source: CredentialSource.Source) {
-        // A first choice made here counts as made: the main screen asks no more.
         if (CredentialSource.chosen(this) == source) return
         CredentialSource.choose(this, source)
         renderCredentialSource()
     }
 
     private fun renderCredentialSource() {
-        // Before a choice the account is what a start uses, and what shows.
+        // Before a choice VK Teams is what a start uses, and what shows.
         val source = CredentialSource.effective(this)
+        binding.wgkVkSourceTeams.select(source == CredentialSource.Source.TEAMS, R.color.wgk_primary)
         binding.wgkVkSourceAccount.select(source == CredentialSource.Source.ACCOUNT, R.color.wgk_primary)
         binding.wgkVkSourceServer.select(source == CredentialSource.Source.SERVER, R.color.wgk_primary)
+        // The sign-in counts with the account only: Teams falls back on our server.
         val account = source == CredentialSource.Source.ACCOUNT
         binding.wgkVkAccountCard?.isVisible = account
         binding.wgkVkAccountRow.root.isVisible = account
@@ -897,7 +903,7 @@ class AppSettingsActivity : AppCompatActivity() {
             tvSection(b.wgkTvSectionTransport, b.wgkTvPaneTransport, R.string.wgk_relay_transport_title,
                 b.wgkTransportAuto.root, b.wgkTransportUdp.root, b.wgkTransportTcp.root),
             tvSection(b.wgkTvSectionVkAccount, b.wgkTvPaneVkAccount, R.string.wgk_vk_access_title,
-                b.wgkVkSourceAccount.root, b.wgkVkSourceServer.root, b.wgkVkAccountRow.root),
+                b.wgkVkSourceTeams.root, b.wgkVkSourceAccount.root, b.wgkVkSourceServer.root, b.wgkVkAccountRow.root),
             tvSection(b.wgkTvSectionConfig, b.wgkTvPaneConfig, R.string.wgk_profile_name,
                 b.wgkAutoRefreshRow.root, b.wgkTvConfigRefreshRow?.root),
             tvSection(b.wgkTvSectionTheme, b.wgkTvPaneTheme, R.string.wgk_settings_section_appearance,
@@ -971,6 +977,7 @@ class AppSettingsActivity : AppCompatActivity() {
         })
         b.wgkTvSectionVkAccount?.wgkTvSectionValue?.setText(when {
             CredentialSource.isServer(this) -> R.string.wgk_tv_vk_source_server
+            CredentialSource.effective(this) == CredentialSource.Source.TEAMS -> R.string.wgk_tv_vk_source_teams
             VkAccount.getInstance(this).signedIn.value -> R.string.wgk_tv_vk_account_in
             else -> R.string.wgk_tv_vk_account_out
         })

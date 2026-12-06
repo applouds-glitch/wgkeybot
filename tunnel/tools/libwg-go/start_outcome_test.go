@@ -15,18 +15,26 @@ func TestStartTimeoutCode(t *testing.T) {
 		name          string
 		credsObtained bool
 		vkHeard       bool
+		peerSilent    bool
 		want          int32
 	}{
 		// Field log 12.10: no internet, every VK address reset before a byte came back.
-		{"no creds, VK silent", false, false, startVKUnreachable},
+		{"no creds, VK silent", false, false, false, startVKUnreachable},
 		// VK answered (a captcha, an error_code): its refusal, not the network's.
-		{"no creds, VK answered", false, true, -1},
+		{"no creds, VK answered", false, true, false, -1},
 		// Credentials in hand, relays silent: the relays' problem, not VK's.
-		{"creds, VK silent", true, false, -1},
-		{"creds, VK answered", true, true, -1},
+		{"creds, VK silent", true, false, false, -1},
+		{"creds, VK answered", true, true, false, -1},
+		// berlin2, 2026-12-04/05: the relays granted the server permission and
+		// nothing came back through any of them.
+		{"creds, server silent behind the relays", true, true, true, startPeerSilent},
+		{"creds from the store, server silent", true, false, true, startPeerSilent},
+		// No credential reached the start: nothing was dialed with one, whatever
+		// a verdict says (it cannot stand without a relay granting permission).
+		{"no creds, verdict", false, false, true, startVKUnreachable},
 	}
 	for _, c := range cases {
-		if got := startTimeoutCode(c.credsObtained, c.vkHeard); got != c.want {
+		if got := startTimeoutCode(c.credsObtained, c.vkHeard, c.peerSilent); got != c.want {
 			t.Errorf("%s: startTimeoutCode = %d, want %d", c.name, got, c.want)
 		}
 	}

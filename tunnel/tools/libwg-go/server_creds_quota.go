@@ -74,9 +74,11 @@ var serverQuotaSaid = struct {
 // user's credential over addrs, is a 486 that must not rotate the credential:
 // this start's credentials come from our server, and every relay that answered
 // 486 holds allocations of ours on it (ourAllocationsExplainQuota). why says
-// what the book holds on the first of them.
+// what the book holds on the first of them. A VK Teams guest's credential
+// (vk_teams.go), which a start on our server's comes by first, rotates like
+// VK's: another guest costs the server nothing.
 func keepServerCredsOnQuota(err error, user string, addrs []string, now time.Time) (why string, keep bool) {
-	if _, ok := serverCredsSource(); !ok {
+	if _, ok := serverCredsSource(); !ok || isTeamsCred(user) {
 		return "", false
 	}
 	return ourAllocationsExplainQuota(err, user, addrs, now)

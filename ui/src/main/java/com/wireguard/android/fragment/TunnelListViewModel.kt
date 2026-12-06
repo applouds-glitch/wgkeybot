@@ -19,6 +19,9 @@ class TunnelListViewModel : ViewModel() {
     /** A config refresh (manual or auto) is in flight — prevents overlapping fetches. */
     @Volatile var refreshInProgress = false
 
+    /** When a connect the server did not answer last fetched the config (SilentServerRefresh); 0 never. */
+    @Volatile var silentServerRefreshAt = 0L
+
     // ── External notifications from Fragment ──────────────────────────────────
 
     fun notifyConnecting() {

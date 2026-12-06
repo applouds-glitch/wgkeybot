@@ -8,20 +8,23 @@ import org.junit.Test
 class CredentialSourceTest {
     @Test
     fun `the stored id reads back, anything else is no choice`() {
+        assertEquals(CredentialSource.Source.TEAMS, CredentialSource.parse("teams"))
         assertEquals(CredentialSource.Source.ACCOUNT, CredentialSource.parse("account"))
         assertEquals(CredentialSource.Source.SERVER, CredentialSource.parse("server"))
         for (bad in listOf(null, "", "Server", "vk")) assertNull(bad.toString(), CredentialSource.parse(bad))
     }
 
     @Test
-    fun `before a choice a start goes on with the VK account, as before the choice existed`() {
-        assertEquals(CredentialSource.Source.ACCOUNT, CredentialSource.effective(null))
+    fun `before a choice in Settings a start goes on VK Teams`() {
+        assertEquals(CredentialSource.Source.TEAMS, CredentialSource.effective(null))
+        assertEquals(CredentialSource.Source.ACCOUNT, CredentialSource.effective(CredentialSource.Source.ACCOUNT))
         assertEquals(CredentialSource.Source.SERVER, CredentialSource.effective(CredentialSource.Source.SERVER))
     }
 
     @Test
-    fun `native hears server or vk`() {
-        // wgSetCredsSource takes "server"; anything else is VK (server_creds.go).
+    fun `native hears teams, server or vk`() {
+        // wgSetCredsSource takes "teams" and "server"; anything else is VK (server_creds.go).
+        assertEquals("teams", CredentialSource.nativeName(CredentialSource.Source.TEAMS))
         assertEquals("server", CredentialSource.nativeName(CredentialSource.Source.SERVER))
         assertEquals("vk", CredentialSource.nativeName(CredentialSource.Source.ACCOUNT))
     }

@@ -64,7 +64,9 @@ import (
 // the parked workers go one at a time, as a proof wakes them (awaitRevivalSlot).
 //
 // It does not shorten a start that cannot succeed: the start still gives up
-// after its 30 s without a proof, as before. It cuts what that start costs —
+// after its 30 s without a proof, as before, but with a code of its own while
+// the verdict stands (startPeerSilent), on which the app looks for a new
+// config instead of trying another stream count. It cuts what that start costs —
 // about ten allocations for the first wave, which is in the air before the
 // first handshake can fail, and one per scout turn after it.
 
@@ -214,6 +216,14 @@ func peerScoutNext(start, end time.Time, silentFor time.Duration) time.Time {
 		next = p
 	}
 	return next
+}
+
+// peerSilentNow reports whether the verdict holds on the path in use now: for
+// the start that gives up (startTimeoutCode).
+func peerSilentNow() bool {
+	peerSilence.Lock()
+	defer peerSilence.Unlock()
+	return peerSilence.found
 }
 
 // peerSilenceHolds reports whether the verdict holds on path epoch.

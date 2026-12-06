@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -112,6 +113,10 @@ type turnCredsFileSlot struct {
 	// ValidMs is TurnCredentials.ValidUntil, the end our server states; absent
 	// for VK's, which state none.
 	ValidMs int64 `json:"valid_ms,omitempty"`
+	// Origin is TurnCredentials.Origin (cred_origin.go): "teams", "server", or
+	// absent for VK's. A file written before it existed has our server's
+	// credentials under a server key only (decodeTurnCreds).
+	Origin string `json:"origin,omitempty"`
 }
 
 // turnCredsMirror is the persisted view of the credential slots: what each
@@ -234,6 +239,7 @@ func loadTurnCreds(links []string, mode, account string, extraRelays []string, n
 		cache.mutex.Lock()
 		adopt := adoptStoredCreds(cache.creds, entry, link, now)
 		if adopt {
+			noteCredOrigin(entry.Username, entry.Origin)
 			cache.creds = entry
 			cache.creds.Link = link
 			noteSlotCreds(slot, cache.creds)
@@ -249,7 +255,10 @@ func loadTurnCreds(links []string, mode, account string, extraRelays []string, n
 			}
 			continue
 		}
-		relays := withExtraRelays(entry.ServerAddrs, WorkerGroupConfig{ExtraRelays: extraRelays})
+		relays := entry.ServerAddrs
+		if entry.Origin != credOriginServer {
+			relays = withExtraRelays(relays, WorkerGroupConfig{ExtraRelays: extraRelays})
+		}
 		noteCredsFromEarlierProcess(entry.Username, relays, now)
 		turnLog("[Auth] Group %d: creds %s loaded from disk, %v left, %d relay(s) crowded for %v",
 			slot, credsTag(entry.Username), entry.ExpiresAt.Sub(now).Round(time.Second), len(relays), orphanedAllocationLifetime)
@@ -260,6 +269,8 @@ func loadTurnCreds(links []string, mode, account string, extraRelays []string, n
 // (vkAccountKey values, never printed: they are digests of the session).
 func accountChange(prev, next string) string {
 	switch {
+	case strings.HasPrefix(prev, teamsCredsKeyPrefix) != strings.HasPrefix(next, teamsCredsKeyPrefix):
+		return "credential mode change (VK Teams first or not)"
 	case prev == "":
 		return "sign-in"
 	case next == "":
@@ -340,6 +351,9 @@ func decodeTurnCreds(raw []byte, mode, account string, now time.Time) (map[int]T
 		if !ok {
 			continue
 		}
+		if c.Origin == credOriginVK && strings.HasPrefix(f.Account, serverCredsKeyPrefix) {
+			c.Origin = credOriginServer // a file from before "origin"
+		}
 		if _, dup := slots[e.Slot]; dup {
 			continue
 		}
@@ -403,6 +417,7 @@ func storedSlotCreds(e turnCredsFileSlot, now time.Time) (TurnCredentials, bool)
 		ValidUntil:  valid,
 		FetchedAt:   fetched,
 		Link:        e.Link,
+		Origin:      e.Origin,
 	}, true
 }
 
@@ -444,6 +459,7 @@ func encodeTurnCreds(mode, account string, slots map[int]TurnCredentials, now ti
 			FetchedMs: c.FetchedAt.UnixMilli(),
 			ExpiresMs: c.ExpiresAt.UnixMilli(),
 			ValidMs:   validMs(c.ValidUntil),
+			Origin:    c.Origin,
 		})
 	}
 	sort.Slice(f.Slots, func(i, j int) bool { return f.Slots[i].Slot < f.Slots[j].Slot })

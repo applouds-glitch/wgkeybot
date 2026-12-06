@@ -213,6 +213,8 @@ class Application : android.app.Application() {
         }
 
         com.wireguard.android.util.ScreenStateMonitor.init(applicationContext)
+        // After the monitor: the icon is also brought up to date when the screen goes off.
+        com.wireguard.android.util.LauncherIcon.watch(this, coroutineScope)
         tunnelManager.onCreate()
         tunnelStateTracker = TunnelStateTracker(applicationContext)
         tunnelStateTracker.attach()

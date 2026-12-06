@@ -568,6 +568,8 @@
     <string name="wgk_update_later">Later</string>
     <string name="wgk_config_updated">Config updated</string>
     <string name="wgk_config_up_to_date">Config is up to date</string>
+    <string name="wgk_server_silent_checking">The server does not answer. Checking whether the bot has issued a new config…</string>
+    <string name="wgk_server_silent_new_config">The bot issued a new config. Connecting with it</string>
     <string name="wgk_deeplink_missing_token">The link contains no token. Tap “Open in WGKey” in the bot again.</string>
     <string name="wgk_replace_config_title">Replace the current config?</string>
     <string name="wgk_replace_config_message">This link carries a new config. It will replace the one already in the app, and a running connection will move to it. Agree only if the link came from the @wg_key_bot bot.</string>
@@ -580,6 +582,7 @@
         <item quantity="other">%d more taps to logs</item>
     </plurals>
     <string name="turn_start_failed">Failed to establish TURN connection</string>
+    <string name="turn_server_silent">The server does not answer: VK\'s relays work, but nothing comes back from the server through them</string>
     <string name="turn_vk_unreachable">VK does not answer over this network, so the connection cannot be set up. Check that you have internet access (mobile data, balance) or try Wi-Fi.</string>
     <string name="turn_call_requires_auth">VKontakte authorization required</string>
     <string name="turn_vk_account_banned">VK says this account is deleted or blocked</string>
@@ -754,7 +757,7 @@
     <string name="wgk_vk_login_done">Signed in to VK</string>
     <string name="wgk_vk_login_store_failed">Signed in, but this phone could not store the sign-in securely, so it was not saved.</string>
     <string name="wgk_vk_account_label">VK account</string>
-    <string name="wgk_vk_account_signed_out">Not signed in. Needed while VK keeps anonymous access to calls closed</string>
+    <string name="wgk_vk_account_signed_out">Not signed in. Needed only if you choose your own account above</string>
     <string name="wgk_vk_account_signed_in">Signed in. Tap to sign out</string>
     <string name="wgk_vk_account_signout_title">Sign out of VK?</string>
     <string name="wgk_vk_account_signout_message">Without an account the app cannot get access to VK calls while anonymous access is closed.</string>
@@ -768,25 +771,18 @@
     <string name="wgk_vk_auth_banned_notify">VK says this VK account is deleted, blocked or frozen. Tap to sign in to another account.</string>
     <string name="wgk_tv_vk_account_in">Signed in</string>
     <string name="wgk_tv_vk_account_out">Not signed in</string>
-    <string name="wgk_tv_pane_vk_account_help">VK has closed anonymous access to calls: connecting needs a VK account, your own or one of ours through our server.</string>
     <string name="wgk_tv_pane_vk_account_note">VK\'s page opens for the sign-in. On a TV the quickest way is the QR code, if VK shows one: scan it with the VK app on your phone.</string>
     <string name="wgk_vk_auth_needed_signin">Sign in</string>
 
-    <!-- Where TURN credentials come from: the user's own VK account or our server (CredentialSource, VkAccessWizardFragment) -->
+    <!-- Where TURN credentials come from when VK Teams gives none (vk_teams.go): the user's own VK account or our server (CredentialSource) -->
+    <string name="wgk_vk_access_reserve_note">By default the app gets into VK calls as a VK Teams guest, with no account. Another way chosen here is used on its own.</string>
     <string name="wgk_vk_access_title">Access to VK calls</string>
-    <string name="wgk_vk_access_body">The app carries your traffic through VK\'s call servers, which makes it hard to block. VK has closed anonymous access to them, so the app needs a VK account to get in: your own, or one of ours through our server.</string>
-    <string name="wgk_vk_access_account_title">Your own VK account</string>
-    <string name="wgk_vk_access_recommended">Recommended</string>
-    <string name="wgk_vk_access_account_desc">Your device gets access itself, as your account. It does not depend on our server, so it keeps working when our server cannot be reached.</string>
-    <string name="wgk_vk_access_account_risks">Risks: VK may freeze or block an account for unusual activity. Do not use your main account; create a separate one. The password is typed on VK\'s page only; the app keeps just the session, encrypted on this device.</string>
-    <string name="wgk_vk_access_server_title">Through our server</string>
-    <string name="wgk_vk_access_server_desc">No VK account needed: our server hands out access from accounts of its own. It may not work when our server cannot be reached (for example under an operator\'s whitelist) or is busy.</string>
-    <string name="wgk_vk_access_footer">You can change this at any time in Settings → Access to VK calls.</string>
-    <string name="wgk_vk_access_later">Decide later</string>
-    <string name="wgk_vk_access_server_chosen">Access to VK calls will come from our server</string>
-    <string name="wgk_vk_source_account_value">Your own VK account (recommended)</string>
+    <string name="wgk_vk_source_teams_value">As a VK Teams guest (recommended)</string>
+    <string name="wgk_vk_source_teams_desc">No account needed. If that does not work, access comes through our server.</string>
+    <string name="wgk_tv_vk_source_teams">VK Teams</string>
+    <string name="wgk_vk_source_account_value">Only your own VK account</string>
     <string name="wgk_vk_source_account_desc">Your device gets access itself. Do not use your main account: VK may freeze it.</string>
-    <string name="wgk_vk_source_server_value">Through our server</string>
+    <string name="wgk_vk_source_server_value">Only through our server</string>
     <string name="wgk_vk_source_server_desc">No VK account needed. May not work when our server cannot be reached.</string>
     <string name="wgk_tv_vk_source_server">Our server</string>
     <string name="wgk_vk_auth_use_server">Use our server</string>

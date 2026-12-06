@@ -18,7 +18,7 @@ import android.util.Log
 import android.widget.Toast
 import androidx.databinding.Observable
 import androidx.databinding.Observable.OnPropertyChangedCallback
-import com.wireguard.android.activity.MainActivity
+import com.wireguard.android.activity.HomeActivity
 import com.wireguard.android.activity.TunnelToggleActivity
 import com.wireguard.android.activity.VkLoginActivity
 import com.wireguard.android.backend.GoBackend
@@ -70,7 +70,7 @@ class QuickTileService : TileService() {
             when (val tunnel = tunnel) {
                 null -> {
                     Log.d(TAG, "No tunnel set, so launching main activity")
-                    launchAndCollapse(Intent(this@QuickTileService, MainActivity::class.java))
+                    launchAndCollapse(Intent(this@QuickTileService, HomeActivity::class.java))
                 }
 
                 else -> {

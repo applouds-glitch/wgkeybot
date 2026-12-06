@@ -53,7 +53,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class MainActivity : BaseActivity(), FragmentManager.OnBackStackChangedListener {
+class HomeActivity : BaseActivity(), FragmentManager.OnBackStackChangedListener {
     private var actionBar: ActionBar? = null
     private var backPressedCallback: OnBackPressedCallback? = null
 
@@ -93,7 +93,7 @@ class MainActivity : BaseActivity(), FragmentManager.OnBackStackChangedListener 
                 it.setSpan(TypefaceSpan("monospace"), wordmark.length, it.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 it.setSpan(RelativeSizeSpan(0.55f), wordmark.length, it.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 it.setSpan(
-                    ForegroundColorSpan(ContextCompat.getColor(this@MainActivity, R.color.wgk_version_stamp)),
+                    ForegroundColorSpan(ContextCompat.getColor(this@HomeActivity, R.color.wgk_version_stamp)),
                     wordmark.length, it.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
             }
@@ -135,7 +135,7 @@ class MainActivity : BaseActivity(), FragmentManager.OnBackStackChangedListener 
     }
 
     private fun MenuItem.setTintedIcon(iconRes: Int, tintColor: Int) {
-        val drawable = ContextCompat.getDrawable(this@MainActivity, iconRes)?.mutate() ?: return
+        val drawable = ContextCompat.getDrawable(this@HomeActivity, iconRes)?.mutate() ?: return
         DrawableCompat.setTint(DrawableCompat.wrap(drawable), tintColor)
         icon = drawable
     }
@@ -234,7 +234,7 @@ class MainActivity : BaseActivity(), FragmentManager.OnBackStackChangedListener 
                 listFragment.applyConnection(prepared)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                Toast.makeText(this@MainActivity, ConnectionImportErrors.message(this@MainActivity, e), Toast.LENGTH_LONG).show()
+                Toast.makeText(this@HomeActivity, ConnectionImportErrors.message(this@HomeActivity, e), Toast.LENGTH_LONG).show()
             }
         }
     }

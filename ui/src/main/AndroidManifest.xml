@@ -84,16 +84,15 @@
             android:taskAffinity=""
             android:theme="@style/NoBackgroundTheme" />
 
+        <!-- The main screen. It has no launcher entry of its own: the two aliases
+             below carry it, one per icon, and util.LauncherIcon keeps exactly one
+             of them enabled. Everything inside the app addresses this activity,
+             never an alias: an alias is off for part of the year. -->
         <activity
-            android:name=".activity.MainActivity"
+            android:name=".activity.HomeActivity"
             android:screenOrientation="portrait"
             android:launchMode="singleTask"
             android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
             </intent-filter>
@@ -107,6 +106,38 @@
                     android:host="config" />
             </intent-filter>
         </activity>
+
+        <!-- The everyday launcher icon. It keeps the component name the main
+             screen had while it was its own launcher entry (until December 2026), so
+             an update leaves the icon people already have on a home screen where it
+             is. Do not rename it. -->
+        <activity-alias
+            android:name=".activity.MainActivity"
+            android:exported="true"
+            android:targetActivity=".activity.HomeActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- The New Year icon, off in the manifest; util.LauncherIcon enables it
+             for the season and disables the alias above for as long. A release
+             that drops this alias must still put the everyday one back to its
+             manifest state: a phone updated in the season would otherwise keep
+             it disabled and have no icon at all. -->
+        <activity-alias
+            android:name=".activity.MainActivityNewYear"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_newyear"
+            android:roundIcon="@mipmap/ic_launcher_newyear_round"
+            android:targetActivity=".activity.HomeActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <activity
             android:name=".activity.TvMainActivity"
@@ -134,7 +165,7 @@
             android:name=".activity.SettingsActivity"
             android:screenOrientation="portrait"
             android:label="@string/settings"
-            android:parentActivityName=".activity.MainActivity" />
+            android:parentActivityName=".activity.HomeActivity" />
 
         <!-- The three settings screens are reached from the TV too, so they carry
              no screenOrientation here: a manifest lock to portrait is applied on a
@@ -145,7 +176,7 @@
             android:name=".activity.AppSettingsActivity"
             android:label="@string/wgk_settings_title"
             android:theme="@style/AppTheme.NoActionBar"
-            android:parentActivityName=".activity.MainActivity" />
+            android:parentActivityName=".activity.HomeActivity" />
 
         <activity
             android:name=".activity.RoutingSettingsActivity"

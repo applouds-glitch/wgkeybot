@@ -84,7 +84,7 @@ class AuthStore private constructor(context: Context) {
     /**
      * Whether the battery-optimisation exemption has already been asked for. The
      * request opens a system dialog, and it used to be fired from every single
-     * MainActivity.onCreate until it was granted — a modal over the first frame,
+     * HomeActivity.onCreate until it was granted — a modal over the first frame,
      * on every cold start, for a user who had already said no.
      */
     fun isBatteryPromptShown(): Boolean = prefs.getBoolean(KEY_BATTERY_PROMPT_SHOWN, false)

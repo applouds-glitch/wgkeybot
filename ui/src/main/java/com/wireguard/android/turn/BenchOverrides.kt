@@ -33,6 +33,8 @@ package com.wireguard.android.turn
  *                is asked first; `dnstun` skips both direct ways, straight to
  *                the DNS tunnel. Read by util.ApiClient and native
  *                (api_override_debug.go), not here
+ *  - `icon`    — the launcher icon whatever the date: `newyear` or `standard`.
+ *                Read by util.LauncherIcon, not here
  */
 data class BenchOverrides(
     val extraRelays: String? = null,

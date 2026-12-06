@@ -343,16 +343,22 @@ class TurnProxyManager(private val context: Context) {
 
     private suspend fun startForTunnelInternal(tunnelName: String, settings: TurnSettings): Boolean =
         withContext(Dispatchers.IO) {
-            // Credentials from our server (CredentialSource): no VK account on this
-            // start — no own call, no sign-in, the config's links as they are.
-            val fromServer = CredentialSource.isServer(context)
+            // Where the credentials come from (CredentialSource). VK Teams, the
+            // default, needs no account and has our server behind it
+            // (vk_teams.go); our server alone the same without Teams. Either way
+            // no VK account on this start — no own call, no sign-in, the config's
+            // links as they are. Only the user's choice of their own account
+            // goes to VK as them.
+            val credSource = CredentialSource.effective(context)
+            val fromServer = credSource == CredentialSource.Source.SERVER
+            val asAccount = credSource == CredentialSource.Source.ACCOUNT
             // The signed-in VK user's own call (OwnVkCall), before the lock: a stop
             // must not wait on VK. Without a sign-in, or with expert mode's own
             // links standing in, there is nothing to do.
-            if (!fromServer && ExpertSettings.getInstance(context).vkLinksForStart() == null) OwnVkCall.ensure(context)
+            if (asAccount && ExpertSettings.getInstance(context).vkLinksForStart() == null) OwnVkCall.ensure(context)
             // The WebView's User-Agent for the requests made as the VK user, read on
             // the main thread (VkAccount.userAgent): also before the lock.
-            val vkUserAgent = if (fromServer) null
+            val vkUserAgent = if (!asAccount) null
                 else VkAccount.getInstance(context).let { if (it.cookieHeader() != null) it.userAgent(context) else null }
             operationMutex.lock()
             try {
@@ -402,7 +408,7 @@ class TurnProxyManager(private val context: Context) {
                 // printed: the journal is exported, and a join link admits anyone.
                 val vkAccount = VkAccount.getInstance(context)
                 val ownLinks = ExpertSettings.getInstance(context).vkLinksForStart()
-                var ownCall = if (ownLinks == null && !fromServer) vkAccount.ownCallOfCurrentSignIn() else null
+                var ownCall = if (ownLinks == null && asAccount) vkAccount.ownCallOfCurrentSignIn() else null
                 fun linkFor(call: VkAccount.OwnCall?): String = ownLinks?.joinToString(",") ?: call?.link ?: settings.vkLink
                 fun stabilityLink(link: String): String =
                     if (stability) VkLinks.split(link).firstOrNull() ?: link else link
@@ -479,15 +485,16 @@ class TurnProxyManager(private val context: Context) {
                     pushEconomy()
                     // The VK session for when VK refuses anonymous joins (VkAccount);
                     // set every start, so a sign-in or sign-out applies at the next.
-                    // None when the credentials come from our server: that start
-                    // does not go to VK as anyone.
-                    val vkCookie = if (fromServer) "" else vkAccount.cookieHeader().orEmpty()
+                    // None unless the user chose their own account: VK Teams and our
+                    // server do not go to VK as anyone.
+                    val vkCookie = if (!asAccount) "" else vkAccount.cookieHeader().orEmpty()
                     TurnBackend.wgSetVkAccount(vkCookie, if (vkCookie.isEmpty()) "" else vkUserAgent.orEmpty())
                     // And where the credentials come from, with the app's session
                     // for our server (its /api/v1/turn-creds checks the subscription).
+                    // VK Teams falls back on our server: it gets the session too.
                     TurnBackend.wgSetCredsSource(
-                        CredentialSource.nativeName(if (fromServer) CredentialSource.Source.SERVER else CredentialSource.Source.ACCOUNT),
-                        if (fromServer) AuthStore.getInstance(context).getAccessToken().orEmpty() else "",
+                        CredentialSource.nativeName(credSource),
+                        if (!asAccount) AuthStore.getInstance(context).getAccessToken().orEmpty() else "",
                         BuildConfig.VERSION_NAME.substringBefore("-"),
                     )
                     fun startProxy() = TurnBackend.wgTurnProxyStart(
@@ -579,6 +586,17 @@ class TurnProxyManager(private val context: Context) {
                         throw TurnVkUnreachable(msg)
                     }
 
+                    if (ret == START_SERVER_SILENT) {
+                        // The relays answered and the server behind them did not
+                        // (peer_silence.go): no stream count reaches it. berlin2,
+                        // 2026-12-05: the 6-stream retry after it was 30 s more and
+                        // about ten allocations more on every connect.
+                        val msg = "TURN: the relays answered, the server behind them did not — not retrying other stream counts"
+                        Log.e(TAG, msg)
+                        appendLogLine(tunnelName, msg)
+                        break
+                    }
+
                     if (ret == -3) {
                         // Captcha lockout: every credential pre-fetch failed because the
                         // captcha could not be solved. Stream count is irrelevant to a
@@ -604,8 +622,8 @@ class TurnProxyManager(private val context: Context) {
                         }
                         instance.running = true
                         startedOnOwnCall = ownCall != null
-                        // Through without an account: VK takes anonymous joins again.
-                        // Not a word on that from a start on our server's credentials.
+                        // Through without an account: VK Teams, or our server behind it
+                        // (vk_teams.go). Not a word on that from our server alone.
                         if (vkCookie.isEmpty() && !fromServer) vkAccount.setRequired(false)
                         val streamInfo = if (attempt > 0) " (via fallback $streamsToTry streams)" else ""
                         val msg = "TURN started for tunnel \"$tunnelName\" listening on $listenAddr$streamInfo"
@@ -620,7 +638,9 @@ class TurnProxyManager(private val context: Context) {
                 val msg = "Failed to start TURN proxy (error $ret)"
                 Log.e(TAG, msg)
                 appendLogLine(tunnelName, msg)
-                if (ret == START_RELAYS_SILENT && !userInitiatedStop && currentCoroutineContext().isActive) {
+                if ((ret == START_RELAYS_SILENT || ret == START_SERVER_SILENT) &&
+                    !userInitiatedStop && currentCoroutineContext().isActive
+                ) {
                     // Credentials in hand, and no relay carried a byte of the data
                     // plane over this transport: the relays did not answer — what
                     // the DNS mode is offered for once the other transport fails
@@ -630,6 +650,8 @@ class TurnProxyManager(private val context: Context) {
                     // silent at Allocate, error -1 with 10 and then 6 streams.
                     val overTcp = relayOverTcp(settings)
                     DnsOffer.noteFailure(context, overTcp, physicalNetworkHandle)
+                    if (ret == START_SERVER_SILENT)
+                        throw ServerSilent(context.getString(R.string.turn_server_silent), overTcp)
                     throw RelaysUnanswered(context.getString(R.string.turn_start_failed), overTcp)
                 }
                 false
@@ -897,6 +919,14 @@ class TurnProxyManager(private val context: Context) {
          * user's log of 2026-12-04 had the server answering from elsewhere.
          */
         const val START_SERVER_UNREACHABLE = -10
+
+        /**
+         * wgTurnProxyStart: the relays answered — took the allocations and granted
+         * the server permission — and the server behind them did not, through any
+         * of them (start_outcome.go, peer_silence.go). No stream count reaches it;
+         * the bot may have moved the user to another server ([ServerSilent]).
+         */
+        const val START_SERVER_SILENT = -11
     }
 }
 

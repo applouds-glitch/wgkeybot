@@ -100,4 +100,14 @@ object DnsOffer {
  * A TURN connect that got no WireGuard handshake through the relays. The
  * message is the user-facing text; [overTcp] is the transport it tried.
  */
-class RelaysUnanswered(message: String, val overTcp: Boolean) : Exception(message)
+open class RelaysUnanswered(message: String, val overTcp: Boolean) : Exception(message)
+
+/**
+ * A TURN connect whose relays answered while the server behind them did not
+ * ([TurnProxyManager.START_SERVER_SILENT]): berlin and berlin2 from 2026-12-04,
+ * cut off from Russian networks. Booked for the DNS mode's offer like any
+ * connect the relays did not carry, and the main screen fetches the config
+ * ahead of its schedule on it ([com.wireguard.android.util.SilentServerRefresh]):
+ * the bot may have moved the user to another server.
+ */
+class ServerSilent(message: String, overTcp: Boolean) : RelaysUnanswered(message, overTcp)

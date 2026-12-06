@@ -133,7 +133,9 @@ func reserveSplit(order []string, reserve map[string]bool) int {
 
 // startExtraRelays is the ExtraRelays a start goes with (wgTurnProxyStart): the
 // config's value, parsed, unless this start's credentials come from our server
-// (wgSetCredsSource). Then the relays that came with the credential — the
+// alone (wgSetCredsSource). In the VK Teams mode, where our server is the
+// reserve, the extras stay, and a credential of the server's goes without them
+// (cred_origin.go, runWorker). Then the relays that came with the credential — the
 // servers of its answer, the relays VK named for the call of the server's own
 // account (server_creds.go) — carry the streams alone, and the config's extras
 // are not dialed at all, not even as a reserve: the user's call, 2026-12-05.
@@ -150,7 +152,7 @@ func startExtraRelays(value string) []string {
 	if len(extras) == 0 {
 		return nil
 	}
-	if _, fromServer := serverCredsSource(); fromServer {
+	if credsSourceMode() == credsModeServer {
 		turnLog("[PROXY] Credentials from our server: the relays that come with them carry the streams, the config's ExtraRelays are not used: %v", extras)
 		return nil
 	}

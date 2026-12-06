@@ -1135,7 +1135,7 @@ class TunnelManager(
                     )
                 )
             }
-            val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+            val launchIntent = GoBackend.launchIntent(context)
             val contentIntent = PendingIntent.getActivity(
                 context, 0, launchIntent ?: Intent(),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,

@@ -48,6 +48,7 @@ import com.wireguard.android.model.TunnelManager
 import com.wireguard.android.util.ApiClient
 import com.wireguard.android.util.AuthStore
 import com.wireguard.android.util.AutoRefreshPolicy
+import com.wireguard.android.util.SilentServerRefresh
 import com.wireguard.android.util.ErrorMessages
 import com.wireguard.android.util.SplitTunnelPreset
 import com.wireguard.android.util.QuantityFormatter
@@ -155,7 +156,7 @@ class TunnelListFragment : BaseFragment() {
                             throw e
                         }
                         vm.notifyTunnelDown()
-                        showConnectError(e)
+                        onConnectFailed(e)
                     }
                 }
             } else {
@@ -208,26 +209,6 @@ class TunnelListFragment : BaseFragment() {
                 ?: return@setFragmentResultListener
             val excluded = bundle.getBoolean(AppListDialogFragment.KEY_IS_EXCLUDED)
             saveSplitTunnelApps(proxy, newSelections.toList(), excluded)
-        }
-
-        // Where access to VK calls comes from (VkAccessWizardFragment): stored, and
-        // the user's own account asks for the VK sign-in at once. "Later" stores
-        // nothing; the next launch asks again.
-        childFragmentManager.setFragmentResultListener(
-            VkAccessWizardFragment.REQUEST, viewLifecycleOwner
-        ) { _, bundle ->
-            when (CredentialSource.parse(bundle.getString(VkAccessWizardFragment.KEY_SOURCE))) {
-                CredentialSource.Source.ACCOUNT -> {
-                    CredentialSource.choose(requireContext(), CredentialSource.Source.ACCOUNT)
-                    if (!VkAccount.getInstance(requireContext()).signedIn.value)
-                        startActivity(Intent(requireContext(), VkLoginActivity::class.java))
-                }
-                CredentialSource.Source.SERVER -> {
-                    CredentialSource.choose(requireContext(), CredentialSource.Source.SERVER)
-                    showSnackbar(getString(R.string.wgk_vk_access_server_chosen))
-                }
-                null -> Unit
-            }
         }
 
         // First-launch split-tunneling wizard result.
@@ -307,6 +288,57 @@ class TunnelListFragment : BaseFragment() {
         }
 
     /**
+     * A connect that failed. One whose server did not answer behind relays that
+     * did first fetches the config ahead of its schedule ([SilentServerRefresh]):
+     * the bot may have moved the user to another server. A new config is
+     * connected with at once; the old one, or no answer, shows the failure then.
+     */
+    private fun onConnectFailed(e: Throwable) {
+        if (SilentServerRefresh.isServerSilent(e) && refreshAfterSilentServer(e)) return
+        showConnectError(e)
+    }
+
+    /** Starts that fetch, if it is due; false if it is not, and the failure is shown as it is. */
+    private fun refreshAfterSilentServer(e: Throwable): Boolean {
+        if (vm.refreshInProgress) return false
+        val auth = AuthStore.getInstance(requireContext())
+        val now = System.currentTimeMillis()
+        val tried = vm.silentServerRefreshAt
+        val due = SilentServerRefresh.due(
+            enabled = auth.isAutoRefreshEnabled(),
+            hasSession = auth.getAccessToken() != null,
+            sinceLastFetchMs = now - auth.getLastRefreshTime(),
+            sinceLastTryMs = if (tried == 0L) Long.MAX_VALUE else now - tried,
+        )
+        if (!due) return false
+        vm.silentServerRefreshAt = now
+        Log.i(TAG, "the server did not answer through the relays: fetching the config ahead of its schedule")
+        showSnackbar(getString(R.string.wgk_server_silent_checking))
+        refreshConfig(manual = false, afterSilentServer = e)
+        return true
+    }
+
+    /**
+     * The new config the bot gave after a connect its old server did not answer:
+     * that connect again, on it — unless the user has started or stopped one
+     * since, and the new config is the next connect's.
+     */
+    private suspend fun connectOnNewConfig() {
+        val tunnel = Application.getTunnelManager().getTunnels()
+            .firstOrNull { it.name == TunnelManager.PRIMARY_TUNNEL_NAME }
+        val state = vm.uiState.value.state
+        val idle = tunnel != null && tunnel.state == Tunnel.State.DOWN && !vm.isConnecting &&
+            pendingTunnel == null && (state == TunnelState.Disconnected || state == TunnelState.Failed)
+        if (!idle) {
+            showConfigUpdatedSnackbar()
+            return
+        }
+        Log.i(TAG, "a new config after a server that did not answer: connecting with it")
+        showConfigUpdatedSnackbar(R.string.wgk_server_silent_new_config)
+        toggleWgKeybot()
+    }
+
+    /**
      * A connect that failed: VK refusing the call without an account (anonymous
      * joins closed since 2026-12-02, or the saved sign-in no longer taken) is a
      * question to the user — sign in now? — and everything else a snackbar.
@@ -318,8 +350,9 @@ class TunnelListFragment : BaseFragment() {
             showDnsOffer(it)
             return
         }
-        // Our server gave no access (CredentialSource = server): the way out is
-        // the user's own VK account, offered here as the server is offered below.
+        // Our server gave no access (CredentialSource = server, or VK Teams with
+        // the server behind it): the way out is the user's own VK account,
+        // offered here as the server is offered below.
         val serverFailure = generateSequence(e) { it.cause }.filterIsInstance<TurnStartFatal>().firstOrNull {
             it.code == TurnProxyManager.START_SERVER_CREDS_UNAUTHORIZED ||
                 it.code == TurnProxyManager.START_SERVER_CREDS_UNAVAILABLE ||
@@ -483,7 +516,7 @@ class TunnelListFragment : BaseFragment() {
                     throw e
                 }
                 vm.notifyTunnelDown()
-                if (!vm.cancelledByUser) showConnectError(e)
+                if (!vm.cancelledByUser) onConnectFailed(e)
             } finally {
                 if (pendingTunnel == null) {
                     vm.cancelledByUser = false
@@ -599,9 +632,6 @@ class TunnelListFragment : BaseFragment() {
             b.wgkFooterRow.wgkSplitValue.setTextColor(splitColor)
             b.wgkFooterRow.wgkSplitIcon.imageTintList = ColorStateList.valueOf(splitColor)
 
-            // The VK access choice first: connecting depends on it. The split
-            // wizard waits for a later pass while it is open.
-            maybeShowVkAccessWizard()
             maybeShowSplitWizard(auth, appsActive)
         }
     }
@@ -615,27 +645,11 @@ class TunnelListFragment : BaseFragment() {
         if (wizardLaunchedThisSession || auth.isSplitWizardShown()) return
         // Can't commit a fragment transaction once state is saved — retry on the next refresh.
         if (childFragmentManager.isStateSaved) return
-        if (childFragmentManager.findFragmentByTag(TAG_VK_ACCESS_WIZARD) != null) return
         if (appsActive) { auth.setSplitWizardShown(); return }
         if (childFragmentManager.findFragmentByTag(TAG_SPLIT_WIZARD) != null) return
         wizardLaunchedThisSession = true
         auth.setSplitWizardShown()
         SplitTunnelWizardFragment().show(childFragmentManager, TAG_SPLIT_WIZARD)
-    }
-
-    /**
-     * Asks once per app launch, while no choice is stored, where access to VK
-     * calls is to come from ([VkAccessWizardFragment]): at the same moment as the
-     * split-tunneling wizard — a configuration loaded with a live subscription —
-     * since before that there is nothing to connect. Not over another dialog.
-     */
-    private fun maybeShowVkAccessWizard() {
-        if (vkAccessAskedThisProcess || !CredentialSource.shouldAsk(requireContext())) return
-        if (childFragmentManager.isStateSaved) return
-        if (childFragmentManager.findFragmentByTag(TAG_SPLIT_WIZARD) != null) return
-        if (childFragmentManager.findFragmentByTag(TAG_VK_ACCESS_WIZARD) != null) return
-        vkAccessAskedThisProcess = true
-        VkAccessWizardFragment().show(childFragmentManager, TAG_VK_ACCESS_WIZARD)
     }
 
     private fun isTv(): Boolean = requireContext().isTv()
@@ -1174,8 +1188,13 @@ class TunnelListFragment : BaseFragment() {
      * [newVersion]: the fetch a new version makes at its first launch
      * ([AutoRefreshPolicy]). Unasked and made off the tunnel too, so a failure
      * shows nothing and waits for the tunnel instead.
+     *
+     * [afterSilentServer]: the failed connect whose server did not answer, for
+     * which this fetch runs ahead of its schedule ([SilentServerRefresh]). A new
+     * config is connected with; otherwise that failure is what the user sees,
+     * not the fetch's.
      */
-    private fun refreshConfig(manual: Boolean = true, newVersion: Boolean = false) {
+    private fun refreshConfig(manual: Boolean = true, newVersion: Boolean = false, afterSilentServer: Throwable? = null) {
         if (vm.refreshInProgress) return
         val auth = AuthStore.getInstance(requireContext())
         if (!manual && !auth.isAutoRefreshEnabled()) return
@@ -1199,9 +1218,17 @@ class TunnelListFragment : BaseFragment() {
                     val config = com.wireguard.config.Config.parse(resp.config.byteInputStream())
                     applyConfig(config, reconnect = manual, showFeedback = manual)
                     auth.saveLastConfigHash(newHash)
+                    if (afterSilentServer != null) connectOnNewConfig()
                 } else {
+                    // The config on the device was just checked against the server:
+                    // the card shows when it was checked, not when it last changed.
+                    recordConfigLoaded()
                     refreshButtonState()
                     if (manual) showConfigUpdatedSnackbar(R.string.wgk_config_up_to_date)
+                    if (afterSilentServer != null) {
+                        Log.i(TAG, "the config after a server that did not answer is the same")
+                        showConnectError(afterSilentServer)
+                    }
                 }
 
                 checkForUpdate(resp.latestVersion, resp.downloadUrl)
@@ -1220,7 +1247,11 @@ class TunnelListFragment : BaseFragment() {
                 // throws there, out of a coroutine already cancelled, and nothing
                 // catches that: the process died, and the VPN service with it.
                 if (e is CancellationException) throw e
-                if (newVersion) {
+                if (afterSilentServer != null) {
+                    // The kind only: a message may name the host.
+                    Log.i(TAG, "config fetch after a server that did not answer failed: ${e.javaClass.simpleName}")
+                    showConnectError(afterSilentServer)
+                } else if (newVersion) {
                     // The kind only: a message may name the host.
                     Log.i(TAG, "config fetch for the new version failed: ${e.javaClass.simpleName}")
                     // Off the tunnel the API may be out of reach: through it once it
@@ -1790,10 +1821,6 @@ class TunnelListFragment : BaseFragment() {
         private var newVersionRefreshTried = false
 
         private const val TAG_SPLIT_WIZARD = "split_wizard"
-        private const val TAG_VK_ACCESS_WIZARD = "vk_access_wizard"
-
-        /** Asked in this process already ("Later" asks again at the next launch). */
-        private var vkAccessAskedThisProcess = false
 
         /** Cross-fade of the whole connect control on a state change. Long enough
          *  to read as a transition, short enough that the tap that caused it still

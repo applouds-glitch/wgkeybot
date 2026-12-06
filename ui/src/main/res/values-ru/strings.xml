@@ -305,6 +305,7 @@
     <string name="biometric_auth_error_reason">Ошибка аутентификации: %s</string>
     <string name="excluded_applications">Раздельное туннелирование</string>
     <string name="turn_start_failed">Не удалось установить соединение через TURN</string>
+    <string name="turn_server_silent">Сервер не отвечает: реле VK работают, но от сервера через них ничего не приходит</string>
     <string name="turn_vk_unreachable">VK не отвечает через эту сеть, подключиться не получится. Проверьте, есть ли интернет (мобильные данные, баланс), или попробуйте Wi-Fi.</string>
     <string name="turn_call_requires_auth">Звонок требует входа в VK</string>
     <string name="turn_vk_account_banned">VK сообщает, что этот аккаунт удалён или заблокирован</string>
@@ -404,6 +405,8 @@
     <string name="wgk_check_subscription_action">Проверить оплату</string>
     <string name="wgk_config_updated">Конфиг обновлён</string>
     <string name="wgk_config_up_to_date">Конфиг актуален</string>
+    <string name="wgk_server_silent_checking">Сервер не отвечает. Проверяем, не выдал ли бот новый конфиг…</string>
+    <string name="wgk_server_silent_new_config">Бот выдал новый конфиг. Подключаемся с ним</string>
     <string name="wgk_config_not_found">Конфиг wgkeybot не найден.</string>
     <string name="wgk_server_bad_config">Сервер вернул некорректный конфиг</string>
     <string name="wgk_refresh_error_format">Ошибка обновления: %s</string>
@@ -752,7 +755,7 @@
     <string name="wgk_vk_login_done">Вход в VK выполнен</string>
     <string name="wgk_vk_login_store_failed">Вход выполнен, но телефон не смог сохранить его в защищённом виде, поэтому он не сохранён.</string>
     <string name="wgk_vk_account_label">Аккаунт VK</string>
-    <string name="wgk_vk_account_signed_out">Вход не выполнен. Нужен, пока VK держит анонимный доступ к звонкам закрытым</string>
+    <string name="wgk_vk_account_signed_out">Вход не выполнен. Нужен, только если выше выбран свой аккаунт</string>
     <string name="wgk_vk_account_signed_in">Вход выполнен. Нажмите, чтобы выйти</string>
     <string name="wgk_vk_account_signout_title">Выйти из аккаунта VK?</string>
     <string name="wgk_vk_account_signout_message">Без аккаунта приложение не получит доступ к звонкам VK, пока анонимный доступ закрыт.</string>
@@ -766,25 +769,18 @@
     <string name="wgk_vk_auth_banned_notify">VK сообщает, что этот аккаунт удалён, заблокирован или заморожен. Нажмите, чтобы войти в другой аккаунт.</string>
     <string name="wgk_tv_vk_account_in">Вход выполнен</string>
     <string name="wgk_tv_vk_account_out">Нет входа</string>
-    <string name="wgk_tv_pane_vk_account_help">VK закрыл анонимный доступ к звонкам: для подключения нужен аккаунт VK — свой или один из наших, через наш сервер.</string>
     <string name="wgk_tv_pane_vk_account_note">Для входа откроется страница VK. На TV быстрее всего войти по QR-коду, если VK его покажет: отсканируйте его приложением VK на телефоне.</string>
     <string name="wgk_vk_auth_needed_signin">Войти</string>
 
-    <!-- Откуда креды TURN: свой аккаунт VK или наш сервер (CredentialSource, VkAccessWizardFragment) -->
+    <!-- Откуда креды TURN, когда VK Teams их не дал (vk_teams.go): свой аккаунт VK или наш сервер (CredentialSource) -->
+    <string name="wgk_vk_access_reserve_note">По умолчанию приложение входит в звонки VK гостем VK Teams, без аккаунта. Другой способ, выбранный здесь, работает сам по себе.</string>
     <string name="wgk_vk_access_title">Доступ к звонкам VK</string>
-    <string name="wgk_vk_access_body">Приложение передаёт трафик через серверы звонков VK — так его труднее заблокировать. VK закрыл к ним анонимный доступ, поэтому приложению нужен аккаунт VK: ваш собственный или один из наших, через наш сервер.</string>
-    <string name="wgk_vk_access_account_title">Свой аккаунт VK</string>
-    <string name="wgk_vk_access_recommended">Рекомендуется</string>
-    <string name="wgk_vk_access_account_desc">Доступ получает само устройство, от имени вашего аккаунта. Не зависит от нашего сервера и работает, даже когда он недоступен.</string>
-    <string name="wgk_vk_access_account_risks">Риски: VK может заморозить или заблокировать аккаунт за необычную активность. Не используйте основной аккаунт — заведите отдельный. Пароль вводится только на странице VK, приложение хранит лишь сессию, в зашифрованном виде на этом устройстве.</string>
-    <string name="wgk_vk_access_server_title">Через наш сервер</string>
-    <string name="wgk_vk_access_server_desc">Аккаунт VK не нужен: доступ выдаёт наш сервер со своих аккаунтов. Может не работать, когда наш сервер недоступен (например, при белых списках у оператора) или перегружен.</string>
-    <string name="wgk_vk_access_footer">Решение можно изменить в любой момент: Настройки → Доступ к звонкам VK.</string>
-    <string name="wgk_vk_access_later">Решить позже</string>
-    <string name="wgk_vk_access_server_chosen">Доступ к звонкам VK будет выдавать наш сервер</string>
-    <string name="wgk_vk_source_account_value">Свой аккаунт VK (рекомендуется)</string>
+    <string name="wgk_vk_source_teams_value">Гостем VK Teams (рекомендуется)</string>
+    <string name="wgk_vk_source_teams_desc">Аккаунт не нужен. Если так не выйдет — доступ через наш сервер.</string>
+    <string name="wgk_tv_vk_source_teams">VK Teams</string>
+    <string name="wgk_vk_source_account_value">Только свой аккаунт VK</string>
     <string name="wgk_vk_source_account_desc">Доступ получает само устройство. Не используйте основной аккаунт: VK может его заморозить.</string>
-    <string name="wgk_vk_source_server_value">Через наш сервер</string>
+    <string name="wgk_vk_source_server_value">Только через наш сервер</string>
     <string name="wgk_vk_source_server_desc">Аккаунт VK не нужен. Может не работать, когда наш сервер недоступен.</string>
     <string name="wgk_tv_vk_source_server">Наш сервер</string>
     <string name="wgk_vk_auth_use_server">Через наш сервер</string>

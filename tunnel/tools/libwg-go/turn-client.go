@@ -1799,7 +1799,7 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	peerType := C.GoString(peerTypeC)
 	watchdogTimeout := int(watchdogTimeoutC)
 	// wgSetCredsSource has named this start's credential source already: with
-	// our server's credentials the config's extras are dropped here.
+	// our server's credentials alone the config's extras are dropped here.
 	extraRelays := startExtraRelays(C.GoString(extraRelaysC))
 	setExtraRelaysConfigured(extraRelays)
 
@@ -1849,15 +1849,21 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	var credsObtained atomic.Bool
 	// Where the credentials come from (wgSetCredsSource): VK — anonymously, then
 	// as the signed-in account — or our server, which mints them from accounts
-	// of its own (server_creds.go). credsAccount keys the creds store, so the
-	// two never serve each other's credentials.
+	// of its own (server_creds.go), or, the default, a VK Teams guest
+	// (vk_teams.go) with our server as the reserve. credsAccount keys the creds
+	// store, so they never serve each other's credentials.
 	fetch := fetchVkCreds
 	credsAccount := vkAccountKey(vkAccountCookieHeader())
-	src, fromServer := serverCredsSource()
-	if fromServer {
+	_, serverMay := serverCredsSource() // our server may give this start credentials
+	switch credsSourceMode() {
+	case credsModeServer:
 		fetch = fetchServerCreds
-		credsAccount = serverCredsKey(src.token)
+		credsAccount = serverCredsKey(credsSource.Load().token)
 		turnLog("[PROXY] Credentials from our server, not VK")
+	case credsModeTeams:
+		credsAccount = teamsCredsKeyPrefix + serverCredsKey(credsSource.Load().token)
+		fetch = teamsFirst(fetchServerCreds, "our server instead")
+		turnLog("[PROXY] Credentials from VK Teams; the reserve: our server")
 	}
 	globalGetCreds = func(ctx context.Context, lk string, streamID int) (string, string, []string, error) {
 		u, p, a, err := getCredsCached(ctx, lk, streamID, fetch)
@@ -2078,7 +2084,7 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 
 	// Our server's credentials state their end: their successors are fetched
 	// ahead of it, not when the relays refuse them (server_creds.go).
-	if fromServer {
+	if serverMay {
 		go renewServerCredsAhead(ctx, links, fetch)
 	}
 
@@ -2098,10 +2104,13 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 		turnLog("[PROXY] Startup cancelled")
 		return -1
 	case <-time.After(startupTimeout):
-		code := startTimeoutCode(credsObtained.Load(), vkConnsHeard.Load() != vkHeardAtStart)
-		if code == startVKUnreachable {
+		code := startTimeoutCode(credsObtained.Load(), vkConnsHeard.Load() != vkHeardAtStart, peerSilentNow())
+		switch code {
+		case startVKUnreachable:
 			turnErrorLog("[PROXY] Startup timeout — no credentials, and VK never sent a byte back over this network since the start began")
-		} else {
+		case startPeerSilent:
+			turnErrorLog("[PROXY] Startup timeout — the relays answered, the server behind them did not (%s)", peerAddr)
+		default:
 			turnErrorLog("[PROXY] Startup timeout — no stream proved its data plane within %v", startupTimeout)
 		}
 		cancel()

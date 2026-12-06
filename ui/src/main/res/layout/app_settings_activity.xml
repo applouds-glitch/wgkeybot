@@ -387,6 +387,18 @@
                         android:text="@string/wgk_vk_access_title"
                         android:textAppearance="@style/TextAppearance.WGKeyBot.SectionHeader" />
 
+                    <!-- VK Teams is the default (vk_teams.go); the other two go
+                         alone, and the line says so. -->
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="8dp"
+                        android:paddingStart="4dp"
+                        android:paddingEnd="4dp"
+                        android:text="@string/wgk_vk_access_reserve_note"
+                        android:textAppearance="?attr/textAppearanceBodySmall"
+                        android:textColor="@color/wgk_on_surface_variant" />
+
                     <com.google.android.material.card.MaterialCardView
                         style="@style/Widget.WGKeyBot.InstrumentCard"
                         android:layout_width="match_parent"
@@ -396,6 +408,19 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:orientation="vertical">
+
+                            <include
+                                android:id="@+id/wgk_vk_source_teams"
+                                layout="@layout/view_wgk_settings_choice_row"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content" />
+
+                            <View
+                                android:layout_width="match_parent"
+                                android:layout_height="1dp"
+                                android:layout_marginStart="16dp"
+                                android:layout_marginEnd="16dp"
+                                android:background="@color/wgk_divider" />
 
                             <include
                                 android:id="@+id/wgk_vk_source_account"

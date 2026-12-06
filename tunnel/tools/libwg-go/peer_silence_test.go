@@ -91,14 +91,28 @@ func TestThePeerVerdictBelongsToItsPathAndEndsWithAnAnswer(t *testing.T) {
 	if !peerSilenceHolds(cur) || peerSilenceHolds(old) {
 		t.Fatal("the verdict did not hold on its own path alone")
 	}
+	if !peerSilentNow() {
+		t.Fatal("a start giving up now would not say the server is silent (startPeerSilent)")
+	}
 
 	peerAnswered(now)
-	if peerSilenceHolds(cur) {
+	if peerSilenceHolds(cur) || peerSilentNow() {
 		t.Fatal("the verdict outlived the peer's answer")
 	}
 	notePeerSilentBehind(orphanRelay1, cur, now)
 	if silent, _ := findsPeerSilent(silentPeer, 2, cur, now, now); silent {
 		t.Fatal("evidence from before the answer still counted")
+	}
+
+	// A move to another network or transport starts another path: the start
+	// that gives up after it has no verdict to report.
+	notePeerSilentBehind(orphanRelay2, cur, now)
+	if silent, _ := findsPeerSilent(silentPeer, 2, cur, now, now); !silent {
+		t.Fatal("the verdict was not found again")
+	}
+	resetPeerSilence()
+	if peerSilentNow() {
+		t.Fatal("the verdict outlived a reset")
 	}
 }
 

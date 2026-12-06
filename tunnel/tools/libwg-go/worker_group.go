@@ -322,8 +322,12 @@ func runWorker(ctx context.Context, cfg WorkerGroupConfig, s *stream, stagger ti
 		}
 
 		// Apply optional manual TurnIP/TurnPort override to the fetched list,
-		// and the relays the config adds to it.
-		addrs = withExtraRelays(applyTurnOverride(addrs, cfg), cfg)
+		// and the relays the config adds to it — not to our server's
+		// credential, which keeps the relays it came with (startExtraRelays).
+		addrs = applyTurnOverride(addrs, cfg)
+		if !isServerCred(user) {
+			addrs = withExtraRelays(addrs, cfg)
+		}
 
 		if s.attemptOnce(ctx, cfg, user, pass, addrs, &st) {
 			return

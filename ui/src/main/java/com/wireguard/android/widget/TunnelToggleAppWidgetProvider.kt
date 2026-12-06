@@ -21,7 +21,7 @@ import android.widget.Toast
 import androidx.core.os.BundleCompat
 import com.wireguard.android.Application
 import com.wireguard.android.R
-import com.wireguard.android.activity.MainActivity
+import com.wireguard.android.activity.HomeActivity
 import com.wireguard.android.activity.TunnelToggleActivity
 import com.wireguard.android.activity.VkLoginActivity
 import com.wireguard.android.backend.GoBackend
@@ -55,7 +55,7 @@ class TunnelToggleAppWidgetProvider : AppWidgetProvider() {
             val tunnel = findTunnel()
             if (tunnel == null) {
                 // No tunnel yet — open the app so the user can import one.
-                val openApp = Intent(context, MainActivity::class.java).apply {
+                val openApp = Intent(context, HomeActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 }
                 context.startActivity(openApp)
@@ -271,7 +271,7 @@ class TunnelToggleAppWidgetProvider : AppWidgetProvider() {
             val pi = if (tunnel == null) {
                 // A launcher PendingIntent can open the app directly, including on
                 // Android versions that block activity launches from a receiver.
-                PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), flags)
+                PendingIntent.getActivity(context, 0, Intent(context, HomeActivity::class.java), flags)
             } else {
                 PendingIntent.getBroadcast(context, 0, intent, flags)
             }

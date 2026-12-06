@@ -33,11 +33,27 @@ const startVKUnreachable int32 = -5
 // attempt, so its absolute value means nothing.
 var vkConnsHeard atomic.Uint64
 
+// startPeerSilent: the relays answered — took our Allocates and granted the
+// server permission — and the server behind them did not, through any of them
+// (peer_silence.go's verdict, still standing when the start's window closed).
+// What berlin and berlin2 gave every client from 2026-12-04 19:24 UTC: Russian
+// networks stopped carrying anything to those two addresses, and the start
+// ended in the plain -1 that also stands for relays that never answered. No
+// stream count, transport or credential reaches a server that nothing reaches,
+// but the bot can move the user to another one: the app fetches the config
+// ahead of its schedule on this code (SilentServerRefresh) rather than trying
+// another stream count.
+const startPeerSilent int32 = -11
+
 // startTimeoutCode is the code for a start whose window closed without a
-// stream proving its data plane.
-func startTimeoutCode(credsObtained, vkHeard bool) int32 {
+// stream proving its data plane; peerSilent is whether the server was found
+// silent behind relays that answered (peerSilentNow) at that moment.
+func startTimeoutCode(credsObtained, vkHeard, peerSilent bool) int32 {
 	if !credsObtained && !vkHeard {
 		return startVKUnreachable
+	}
+	if credsObtained && peerSilent {
+		return startPeerSilent
 	}
 	return -1
 }

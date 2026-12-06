@@ -40,19 +40,30 @@ import (
 // streams take eight to ten.
 
 // credsSourceState is the app's word on where this start's credentials come
-// from: the server, with the app's session token and version, or VK (zero).
+// from (mode), with the app's session token and version for our server.
 type credsSourceState struct {
-	server     bool
+	mode       string
 	token      string
 	appVersion string
 }
 
+// The credential modes (CredentialSource in the app). VK Teams is the default
+// since 2026-12-06 (vk_teams.go): a guest first, our server behind it, never
+// the VK account (the user's call). The other two are the user's own decision
+// in Settings and go alone.
+const (
+	credsModeVK     = "vk"     // the signed-in VK account (vk_account.go)
+	credsModeServer = "server" // our server only
+	credsModeTeams  = "teams"  // VK Teams first, then our server
+)
+
 var credsSource atomic.Pointer[credsSourceState]
 
-// wgSetCredsSource names the credential source of the next start: "server"
-// with the app's access token and version (X-App-Version), or anything else for
-// VK — the anonymous flow, then the signed-in account (wgSetVkAccount).
-// TurnProxyManager sets it before every start, as it does the VK account.
+// wgSetCredsSource names the credential mode of the next start — "teams",
+// "server" or "vk" (anything else) — with the app's access token and version
+// (X-App-Version) for our server, which the Teams mode needs too: its reserve.
+// TurnProxyManager sets it before every start, as it does the VK account
+// (wgSetVkAccount, empty but in the account mode).
 //
 //export wgSetCredsSource
 func wgSetCredsSource(sourceC, tokenC, appVersionC *C.char) {
@@ -60,20 +71,40 @@ func wgSetCredsSource(sourceC, tokenC, appVersionC *C.char) {
 }
 
 func setCredsSource(source, token, appVersion string) {
+	mode := credsModeVK
+	switch strings.TrimSpace(source) {
+	case credsModeServer:
+		mode = credsModeServer
+	case credsModeTeams:
+		mode = credsModeTeams
+	}
 	credsSource.Store(&credsSourceState{
-		server:     strings.TrimSpace(source) == "server",
+		mode:       mode,
 		token:      strings.TrimSpace(token),
 		appVersion: strings.TrimSpace(appVersion),
 	})
 }
 
-// serverCredsSource is the server source the app named, ok false for VK.
+// credsSourceMode is the mode the app named, VK without a word from it.
+func credsSourceMode() string {
+	if s := credsSource.Load(); s != nil {
+		return s.mode
+	}
+	return credsModeVK
+}
+
+// serverCredsSource is the app's session for our server when this start may
+// take credentials from it: the server chosen, or VK Teams, whose reserve it
+// is. ok false otherwise.
 func serverCredsSource() (credsSourceState, bool) {
 	s := credsSource.Load()
-	if s == nil || !s.server {
+	if s == nil {
 		return credsSourceState{}, false
 	}
-	return *s, true
+	if s.mode == credsModeServer || s.mode == credsModeTeams {
+		return *s, true
+	}
+	return credsSourceState{}, false
 }
 
 // serverCredsKey is the creds store's key (loadTurnCreds) for the server's
@@ -81,8 +112,16 @@ func serverCredsSource() (credsSourceState, bool) {
 // switching sources drops what the other fetched, and never the token itself.
 func serverCredsKey(token string) string {
 	sum := sha256.Sum256([]byte("wgkeybot server creds\x00" + token))
-	return "server:" + hex.EncodeToString(sum[:8])
+	return serverCredsKeyPrefix + hex.EncodeToString(sum[:8])
 }
+
+// serverCredsKeyPrefix starts every serverCredsKey; teamsCredsKeyPrefix comes
+// before it in the VK Teams mode (wgTurnProxyStart), so a change of mode drops
+// what the other fetched.
+const (
+	serverCredsKeyPrefix = "server:"
+	teamsCredsKeyPrefix  = "teams+"
+)
 
 // serverCredsPath is the credentials' path on either address of the API
 // (api_route.go); serverCredsURL, on its own address, is what goes through our
@@ -208,6 +247,7 @@ func fetchServerCreds(ctx context.Context, _ string) (string, string, []string, 
 		turnLog("[Server Creds] %s: %v", how, err)
 		return "", "", nil, 0, err
 	}
+	noteCredOrigin(user, credOriginServer)
 	turnLog("[Server Creds] credential %s from our server (%s), %d relay(s), good for %ds", credsTag(user), how, len(addrs), life)
 	return user, pass, addrs, life, nil
 }

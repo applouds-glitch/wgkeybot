@@ -176,8 +176,8 @@ class VkAccount private constructor(context: Context) {
 
     /**
      * Whether VK refused the last start for want of an account (TurnProxyManager
-     * sets it on CALL_REQUIRES_AUTH and clears it when a start without an account
-     * gets through, as it will if VK reopens anonymous joins).
+     * sets it on CALL_REQUIRES_AUTH — VK Teams gave nothing either — and clears
+     * it when a start without an account gets through).
      */
     fun isRequired(): Boolean = state.getBoolean(KEY_REQUIRED, false)
 
@@ -188,17 +188,22 @@ class VkAccount private constructor(context: Context) {
     /**
      * The tile and the widget open the sign-in instead of a connect VK is known
      * to refuse: after their tap has been handled, Android may not let the app
-     * open a screen at all (see VkLoginActivity.offerAfterFailure). Never while
-     * the credentials come from our server (CredentialSource).
+     * open a screen at all (see VkLoginActivity.offerAfterFailure). Only when the
+     * user chose their own account (CredentialSource): VK Teams and our server
+     * need no sign-in.
      */
-    fun shouldSignInFirst(): Boolean = !signedIn.value && isRequired() && !CredentialSource.isServer(appContext)
+    fun shouldSignInFirst(): Boolean =
+        !signedIn.value && isRequired() && CredentialSource.effective(appContext) == CredentialSource.Source.ACCOUNT
 
     companion object {
         private const val TAG = "WireGuard/VkAccount"
         private const val PREFS_NAME = "vk_account"
         private const val KEY_COOKIE = "cookie_header"
         private const val STATE_PREFS_NAME = "vk_account_state"
-        private const val KEY_REQUIRED = "required"
+        // A new key since VK Teams went first (2026-12-06): a mark set while
+        // every start without an account was refused would send the tile to the
+        // sign-in although a start now gets in as a guest.
+        private const val KEY_REQUIRED = "required_after_teams"
         // Not a secret: the plain state preferences.
         private const val KEY_USER_AGENT = "webview_user_agent"
         private const val USER_AGENT_TIMEOUT_MS = 3_000L

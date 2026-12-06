@@ -9,6 +9,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
@@ -85,6 +86,30 @@ public final class GoBackend implements Backend {
      */
     public static boolean isServiceRunning() {
         return vpnServiceRef.get().isDone();
+    }
+
+    /**
+     * The intent that opens the app, for a notification to carry.
+     * <p>
+     * It names the activity itself. The app's launcher entry can be an
+     * {@code <activity-alias>} that the app disables for a time (it shows another
+     * icon for the New Year through a second alias), and a PendingIntent that
+     * names a disabled alias opens nothing; the tunnel's notification outlives
+     * such a change.
+     */
+    @Nullable
+    public static Intent launchIntent(final Context context) {
+        final PackageManager pm = context.getPackageManager();
+        final Intent intent = pm.getLaunchIntentForPackage(context.getPackageName());
+        final ComponentName component = intent != null ? intent.getComponent() : null;
+        if (component == null) return intent;
+        try {
+            final String target = pm.getActivityInfo(component, 0).targetActivity;
+            if (target != null) intent.setComponent(new ComponentName(component.getPackageName(), target));
+        } catch (final PackageManager.NameNotFoundException ignored) {
+            // Gone since the line above resolved it: the intent stays as it is.
+        }
+        return intent;
     }
 
     @Nullable private static native String wgGetConfig(int handle);
@@ -390,7 +415,7 @@ public final class GoBackend implements Backend {
         }
 
         private Notification buildNotification(@Nullable final String tunnelName) {
-            final Intent launchIntent = getPackageManager().getLaunchIntentForPackage(getPackageName());
+            final Intent launchIntent = launchIntent(this);
             final PendingIntent contentIntent = PendingIntent.getActivity(
                     this, 0,
                     launchIntent != null ? launchIntent : new Intent(),
