@@ -502,6 +502,11 @@
     <string name="wgk_split_search_hint">Поиск приложений</string>
     <string name="wgk_split_show_system">Системные приложения</string>
     <string name="wgk_split_toggle_all">Переключить все</string>
+    <string name="wgk_split_vpn_apps">Отметить сервисы, которым мешает VPN</string>
+    <string name="wgk_split_vpn_apps_note">Банки, госсервисы, маркетплейсы, такси, карты, соцсети и другие российские сервисы. Они пойдут в сеть напрямую, и их сеть не будет VPN. Но они всё равно могут увидеть интерфейс VPN в системе и то, что VPN-приложение установлено.</string>
+    <string name="wgk_split_vpn_apps_added">Добавлено: %d</string>
+    <string name="wgk_split_vpn_apps_already">Уже выбраны: %d</string>
+    <string name="wgk_split_vpn_apps_none">Ни одно из этих приложений не установлено</string>
     <string name="wgk_split_selected_of">%1$d из %2$d выбрано</string>
     <string name="wgk_split_include_hint">Только выбранные приложения пойдут через VPN, остальные напрямую.</string>
     <string name="wgk_split_exclude_hint">Выбранные приложения пойдут в обход VPN, остальные через туннель.</string>
@@ -797,4 +802,35 @@
     <string name="wgk_dns_failed_no_session">Резервный режим: DNS-туннель не поднялся — эта сеть не пропускает DNS-запросы к нашему серверу. Попробуйте другую сеть или основной режим в настройках.</string>
     <string name="wgk_dns_failed_no_handshake">Резервный режим: DNS-туннель есть, но VPN-сервер через него не ответил. Попробуйте ещё раз чуть позже.</string>
     <string name="wgk_dns_failed_start">Резервный режим не запустился. Обновите конфигурацию или выберите основной режим в настройках.</string>
+    <string name="wgk_local_port_busy">Не удаётся подключиться: локальный порт 127.0.0.1:%1$d занят другим приложением, скорее всего другим VPN-клиентом. Закройте его (или перезагрузите телефон) и подключитесь снова.</string>
+
+    <!-- Способ подключения на главном экране (2026-12-11): обычный через реле VK
+         или VLESS. Предлагается только при подписке VLESS. -->
+    <string name="wgk_protocol_cd">Способ подключения</string>
+    <string name="wgk_protocol_whitelists">Белые списки</string>
+    <string name="wgk_protocol_vless">Стандартный VPN</string>
+    <string name="wgk_protocol_whitelists_desc">WireGuard</string>
+    <string name="wgk_protocol_vless_desc">VLESS</string>
+    <string name="wgk_protocol_whitelists_hint">Белые списки\nДля мобильного интернета в условиях ограничений</string>
+    <string name="wgk_protocol_vless_hint">Стандартный VPN\nДля Wi‑Fi и мобильных сетей без белых списков</string>
+    <string name="wgk_protocol_disconnect_first">Сначала отключитесь, чтобы изменить</string>
+    <string name="wgk_vless_label">VLESS</string>
+    <string name="wgk_vless_server_label">Сервер</string>
+    <string name="wgk_vless_server_unknown">Не загружен</string>
+    <string name="wgk_vless_server_loading">Загрузка…</string>
+    <string name="wgk_vless_server_unnamed">Сервер %d</string>
+    <string name="wgk_vless_servers_load_failed">Не удалось загрузить список серверов</string>
+    <string name="wgk_vless_failed_no_subscription">Не удалось загрузить список серверов VLESS, сохранённой копии нет. Проверьте подключение и попробуйте снова или подключитесь через «Белые списки».</string>
+    <string name="wgk_vless_failed_device_refused">Подписка VLESS не приняла это устройство — возможно, исчерпан лимит устройств.</string>
+    <string name="wgk_vless_failed_device_limit">Достигнут лимит устройств подписки VLESS, это устройство не добавлено. Освободите место, удалив другое устройство, или подключитесь через «Белые списки».</string>
+    <string name="wgk_vless_failed_unusable">Список серверов VLESS не удалось прочитать. Обновите его или подключитесь через «Белые списки».</string>
+    <string name="wgk_vless_failed_no_traffic">Сервер VLESS не ответил за %d с. Попробуйте другой сервер.</string>
+    <string name="wgk_vless_switch_refused">%1$s не запустился — вернулись на прежний сервер</string>
+    <string name="wgk_vless_switch_no_answer">%1$s не ответил за %2$d с — вернулись на прежний сервер</string>
+    <string name="wgk_vless_switch_down">Сервер не запустился, VPN отключён</string>
+    <string name="wgk_vless_switch_wait">Дождитесь подключения</string>
+    <string name="wgk_vless_failed_server_silent">Сервер не отвечает. Попробуйте другой сервер</string>
+    <string name="wgk_vless_whitelist_offer_title">Обычный VPN здесь не проходит</string>
+    <string name="wgk_vless_whitelist_offer_body">Похоже, эта сеть пропускает только сайты из белого списка. Подключиться через «Белые списки»?</string>
+    <string name="wgk_vless_whitelist_offer_later">Не сейчас</string>
 </resources>

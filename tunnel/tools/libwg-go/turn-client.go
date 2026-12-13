@@ -1921,7 +1921,7 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	lc, err := listenUDP(listenAddr)
 	if err != nil {
 		turnErrorLog("[PROXY] ListenPacket failed: %v", err)
-		return -1
+		return startLocalPortBusy
 	}
 	context.AfterFunc(ctx, func() { lc.Close() })
 

@@ -94,6 +94,7 @@
                 android:layout_height="match_parent"
                 android:orientation="vertical">
 
+
                 <!-- Hidden with its pane's subject; the overlap is the wrapper's,
                      so the row inside it is never cut short. -->
                 <LinearLayout
@@ -184,6 +185,7 @@
                 <FrameLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content">
+
 
                 <!-- Connection mode. Its section is hidden for a config with no mode but the standard one (SRTP). -->
                 <LinearLayout

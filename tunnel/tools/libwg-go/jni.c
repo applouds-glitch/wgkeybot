@@ -44,6 +44,10 @@ extern int wgDnsTransportStart(const char *config);
 extern void wgDnsTransportStop(void);
 extern void wgDnsTransportRestart(void);
 extern char *wgDnsTransportStatus(void);
+extern char *wgXrayPrepare(const char *body, int index, const char *options);
+extern int wgXrayStart(int tun_fd, const char *config, const char *options);
+extern void wgXrayStop(void);
+extern char *wgXrayStatus(void);
 extern int wgTetherStart(const char *bind_ip, int port, const char *dns_servers, const char *tunnel_addrs, const char *routing_dir, const char *direct_dns);
 extern void wgTetherStop(void);
 extern char *wgTetherStats(void);
@@ -800,6 +804,50 @@ JNIEXPORT void JNICALL Java_com_wireguard_android_backend_TurnBackend_wgDnsTrans
 JNIEXPORT jstring JNICALL Java_com_wireguard_android_backend_TurnBackend_wgDnsTransportStatus(JNIEnv *env, jclass c)
 {
 	char *result = wgDnsTransportStatus();
+	if (!result)
+		return NULL;
+	jstring ret = (*env)->NewStringUTF(env, result);
+	free(result);
+	return ret;
+}
+
+/* The Xray prototype (xray_runtime.go). The strings Go hands back are ASCII
+ * (every other character escaped in the JSON), because NewStringUTF takes
+ * modified UTF-8 and the provider's server names are full of emoji flags; the
+ * way in is the same modified UTF-8, which Go converts (xrayconf.JavaUTF8). */
+JNIEXPORT jstring JNICALL Java_com_wireguard_android_backend_TurnBackend_wgXrayPrepare(JNIEnv *env, jclass c, jstring body, jint index, jstring options)
+{
+	char *body_str = dup_jstring(env, body);
+	char *options_str = dup_jstring(env, options);
+	char *result = wgXrayPrepare(body_str ? body_str : "", (int)index, options_str ? options_str : "");
+	free(body_str);
+	free(options_str);
+	if (!result)
+		return NULL;
+	jstring ret = (*env)->NewStringUTF(env, result);
+	free(result);
+	return ret;
+}
+
+/* tun_fd is native's from here on, on every return path (Java detached it). */
+JNIEXPORT jint JNICALL Java_com_wireguard_android_backend_TurnBackend_wgXrayStart(JNIEnv *env, jclass c, jint tun_fd, jstring config, jstring options)
+{
+	char *config_str = dup_jstring(env, config);
+	char *options_str = dup_jstring(env, options);
+	int ret = wgXrayStart((int)tun_fd, config_str ? config_str : "", options_str ? options_str : "");
+	free(config_str);
+	free(options_str);
+	return (jint)ret;
+}
+
+JNIEXPORT void JNICALL Java_com_wireguard_android_backend_TurnBackend_wgXrayStop(JNIEnv *env, jclass c)
+{
+	wgXrayStop();
+}
+
+JNIEXPORT jstring JNICALL Java_com_wireguard_android_backend_TurnBackend_wgXrayStatus(JNIEnv *env, jclass c)
+{
+	char *result = wgXrayStatus();
 	if (!result)
 		return NULL;
 	jstring ret = (*env)->NewStringUTF(env, result);

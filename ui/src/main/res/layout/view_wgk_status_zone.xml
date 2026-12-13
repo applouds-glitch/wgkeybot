@@ -45,7 +45,9 @@
                         android:text="@string/wgk_status_sub_disconnected"
                         android:textAppearance="@style/TextAppearance.WGKeyBot.ClassicStatusDetail" />
                 </LinearLayout>
+                <!-- WIREGUARD, or VLESS for that session/choice (TunnelListFragment). -->
                 <TextView
+                    android:id="@+id/wgk_protocol_label"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"

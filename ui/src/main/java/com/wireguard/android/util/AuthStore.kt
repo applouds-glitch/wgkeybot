@@ -35,14 +35,29 @@ class AuthStore private constructor(context: Context) {
         prefs.edit().putString(KEY_EXPIRES_AT, date).apply()
 
     /** Commit the matching config session together; bootstrap needs no API refresh. */
-    fun saveConnection(token: String, expiresAt: String, configHash: String) =
+    fun saveConnection(token: String, expiresAt: String, configHash: String, subscriptionUrl: String?) =
         prefs.edit()
             .putString(KEY_ACCESS_TOKEN, token)
             .putString(KEY_EXPIRES_AT, expiresAt)
             .putString(KEY_LAST_CONFIG_HASH, configHash)
+            .putOrRemove(KEY_SUBSCRIPTION_URL, subscriptionUrl)
             .putLong(KEY_LAST_REFRESH, System.currentTimeMillis())
             .putInt(KEY_FETCHED_BY_VERSION, BuildConfig.VERSION_CODE)
             .apply()
+
+    /**
+     * The user's VLESS subscription URL (`subscription_page` of the API's answer
+     * since 2026-12-13, ApiClient.subscriptionUrlOf), null without one; VLESS is offered only with it
+     * (xray.VlessRules). A secret — its path names the user —, so here, in the
+     * encrypted session, and never logged.
+     */
+    fun getSubscriptionUrl(): String? = prefs.getString(KEY_SUBSCRIPTION_URL, null)
+
+    /** Every answer of the API says it anew: one without it takes a stored URL away. */
+    fun saveSubscriptionUrl(url: String?) = prefs.edit().putOrRemove(KEY_SUBSCRIPTION_URL, url).apply()
+
+    private fun SharedPreferences.Editor.putOrRemove(key: String, value: String?): SharedPreferences.Editor =
+        if (value.isNullOrEmpty()) remove(key) else putString(key, value)
 
     fun hasAuth(): Boolean = getAccessToken() != null
 
@@ -100,6 +115,7 @@ class AuthStore private constructor(context: Context) {
         private const val KEY_LAST_REFRESH = "last_refresh_time"
         private const val KEY_FETCHED_BY_VERSION = "config_fetched_by_version"
         private const val KEY_LAST_CONFIG_HASH = "last_config_hash"
+        private const val KEY_SUBSCRIPTION_URL = "subscription_url"
         private const val KEY_THEME = "theme_mode"
         private const val KEY_SPLIT_WIZARD_SHOWN = "split_wizard_shown"
         private const val KEY_BATTERY_PROMPT_SHOWN = "battery_prompt_shown"

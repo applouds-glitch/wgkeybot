@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layout xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The way to connect (2026-12-11): the usual way through VK's relays, which
+         works under whitelists, or VLESS with a server of the subscription. Shown
+         only with a VLESS subscription (xray.VlessRules). The TV has its own
+         variant (layout-television, 2026-12-12) with the same ids.
+
+         One recessed track with a raised thumb, 56dp in all (2026-12-12). The
+         first version was a card of its own with two outlined buttons, a caption,
+         the server row and the routing line: about 185dp between the profile
+         card and the ring, which pushed the split-tunnel row off a 914dp-tall
+         screen, and the only primary-blue outline on a screen that keeps that
+         colour for the connection's state. Each segment now says what it is in
+         its own second line, so both ways are explained before a tap rather
+         than one after it, and the VLESS server is a row of the bottom card
+         (view_wgk_vless_server), where the sharing row is in the other mode.
+
+         The segments are plain views whose chosen one is state_selected: a tap
+         while a tunnel is up is answered with "disconnect first" and changes
+         nothing (TunnelListFragment.chooseProtocol). -->
+    <LinearLayout
+        android:id="@+id/wgk_protocol_segments"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/wgk_segment_track"
+        android:baselineAligned="false"
+        android:contentDescription="@string/wgk_protocol_cd"
+        android:orientation="horizontal"
+        android:padding="4dp">
+
+        <LinearLayout
+            android:id="@+id/wgk_protocol_whitelists"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/wgk_segment_thumb"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:minHeight="48dp"
+            android:orientation="vertical"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/wgk_protocol_whitelists"
+                android:textAppearance="@style/TextAppearance.WGKeyBot.SegmentTitle" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/wgk_protocol_whitelists_desc"
+                android:textAppearance="@style/TextAppearance.WGKeyBot.SegmentDetail" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/wgk_protocol_vless"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/wgk_segment_thumb"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:minHeight="48dp"
+            android:orientation="vertical"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/wgk_protocol_vless"
+                android:textAppearance="@style/TextAppearance.WGKeyBot.SegmentTitle" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/wgk_protocol_vless_desc"
+                android:textAppearance="@style/TextAppearance.WGKeyBot.SegmentDetail" />
+        </LinearLayout>
+    </LinearLayout>
+</layout>

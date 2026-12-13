@@ -45,6 +45,15 @@ var vkConnsHeard atomic.Uint64
 // another stream count.
 const startPeerSilent int32 = -11
 
+// startLocalPortBusy: WireGuard's local port (127.0.0.1:9000 unless the
+// config names another) could not be bound, so the start never reached VK.
+// Another app holds it, most likely another VK-TURN client of the same lineage,
+// whose proxy keeps the port after its VPN was taken away. The start returned
+// the plain -1 before, which the app reads as relays that did not answer: it
+// tried another stream count against the same busy port, said the relays had
+// failed, and booked a failure toward offering the DNS mode (2026-12-12 review).
+const startLocalPortBusy int32 = -12
+
 // startTimeoutCode is the code for a start whose window closed without a
 // stream proving its data plane; peerSilent is whether the server was found
 // silent behind relays that answered (peerSilentNow) at that moment.

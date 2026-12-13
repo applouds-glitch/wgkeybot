@@ -7,6 +7,7 @@ import com.wireguard.android.Application
 import com.wireguard.android.BuildConfig
 import com.wireguard.android.backend.TurnBackend
 import com.wireguard.android.turn.BenchOverrides
+import com.wireguard.android.xray.XrayOverrides
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -41,6 +42,8 @@ object ApiClient {
         val config: String,
         val latestVersion: String?,
         val downloadUrl: String?,
+        /** [subscriptionUrlOf]. */
+        val subscriptionUrl: String?,
     )
 
     data class ConfigResponse(
@@ -48,6 +51,8 @@ object ApiClient {
         val config: String,
         val latestVersion: String?,
         val downloadUrl: String?,
+        /** [subscriptionUrlOf]. */
+        val subscriptionUrl: String?,
     )
 
     // ── API calls ──────────────────────────────────────────────────────────────
@@ -70,6 +75,7 @@ object ApiClient {
             config = json.getString("config").trim(),
             latestVersion = json.optString("latest_version").takeIf { it.isNotEmpty() },
             downloadUrl = json.optString("download_url").takeIf { it.isNotEmpty() },
+            subscriptionUrl = subscriptionUrlOf(json),
         )
     }
 
@@ -81,8 +87,24 @@ object ApiClient {
             config = json.getString("config").trim(),
             latestVersion = json.optString("latest_version").takeIf { it.isNotEmpty() },
             downloadUrl = json.optString("download_url").takeIf { it.isNotEmpty() },
+            subscriptionUrl = subscriptionUrlOf(json),
         )
     }
+
+    /**
+     * The user's VLESS subscription (one https URL per user on our Remnawave
+     * panel, fetched as Happ does for its JSON, xray.XraySubscription),
+     * optional: without it the app offers no VLESS (xray.VlessRules). The bot
+     * sends it as `subscription_page` (2026-12-13: the subscription URL of the
+     * user's live Bedolaga subscription, the same for every device of one
+     * Telegram account, left out when there is none); `subscription_url`, the
+     * name the app read first, is still taken when present. Anything but an
+     * https URL counts as none — `optString` reads a JSON null as "null".
+     */
+    internal fun subscriptionUrlOf(json: JSONObject): String? =
+        sequenceOf("subscription_url", "subscription_page")
+            .map { json.optString(it).trim() }
+            .firstOrNull { XrayOverrides.isHttpsUrl(it) }
 
     // ── HTTP ───────────────────────────────────────────────────────────────────
 

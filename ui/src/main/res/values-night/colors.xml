@@ -25,6 +25,12 @@
 
     <color name="wgk_card_surface">@color/wgk_surface_container</color>
     <color name="wgk_card_outline">#FF2A2D31</color>
+    <color name="wgk_segment_track">@color/md_theme_dark_surfaceContainerLow</color>
+    <color name="wgk_segment_thumb">@color/md_theme_dark_surfaceContainerHigh</color>
+    <color name="wgk_segment_thumb_outline">@color/wgk_outline_variant</color>
+    <color name="wgk_key_tile">#FF142D4E</color>
+    <color name="wgk_key_tile_outline">#FF27507F</color>
+    <color name="wgk_key_glyph">#FFF4BE3B</color>
     <color name="wgk_footer_surface">@color/wgk_card_surface</color>
     <color name="wgk_info_surface">@color/wgk_card_surface</color>
     <!-- v1.6.0 connect control; keep these independent of the new surface palette. -->

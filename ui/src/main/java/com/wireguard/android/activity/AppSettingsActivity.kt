@@ -69,6 +69,8 @@ import com.wireguard.android.util.formatSubscriptionDay
 import com.wireguard.android.util.localeWrapped
 import com.wireguard.android.util.isTv
 import com.wireguard.android.util.lockPortraitOnPhone
+import com.wireguard.android.xray.ProtocolChoice
+import com.wireguard.android.xray.VlessRules
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -1079,8 +1081,13 @@ class AppSettingsActivity : AppCompatActivity() {
         // Sharing needs API 26 for startLocalOnlyHotspot; below that there is no
         // way to raise an access point at all, so the section is simply absent.
         // Absent on a TV too, as the main screen's sharing panel already is: a
-        // box has no radio to raise an access point on.
-        val supported = Application.getTetherManager().isSupported && !isTv()
+        // box has no radio to raise an access point on. Absent with VLESS chosen
+        // too, as on the main screen: sharing checks its upstream against the
+        // WireGuard addresses, which Xray's TUN does not have. By what the main
+        // screen shows (ProtocolChoice.shown): a WireGuard tunnel that is up keeps
+        // its sharing here even when the default turned the next connect into VLESS.
+        val supported = Application.getTetherManager().isSupported && !isTv() &&
+            ProtocolChoice.shown(this, ProtocolChoice.vlessAvailable(this)) != VlessRules.Protocol.VLESS
         binding.wgkTetherSection.isVisible = supported
         if (!supported) return false
 

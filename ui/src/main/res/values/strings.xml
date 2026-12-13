@@ -505,6 +505,11 @@
     <string name="wgk_split_apply_n">Apply · %d</string>
     <string name="wgk_split_selected_of">%1$d of %2$d selected</string>
     <string name="wgk_split_toggle_all">Toggle all</string>
+    <string name="wgk_split_vpn_apps">Select apps a VPN gets in the way of</string>
+    <string name="wgk_split_vpn_apps_note">Banks, government services, marketplaces, taxis, maps, social networks and other Russian services. They will go online directly, and their network will not be a VPN. They can still see the VPN interface on the phone and that a VPN app is installed.</string>
+    <string name="wgk_split_vpn_apps_added">Added: %d</string>
+    <string name="wgk_split_vpn_apps_already">Already selected: %d</string>
+    <string name="wgk_split_vpn_apps_none">None of these apps is installed</string>
     <string name="wgk_no_key_title">Connect WGKeyBot</string>
     <string name="wgk_no_key_subtitle">Access comes from the Telegram bot @wg_key_bot. The button below opens it. If the bot asks, pick your device and Android, then tap “Open in WGKey”: in the bot and once more on the page that opens. The key loads on its own; then tap “Connect”.</string>
     <string name="wgk_no_key_action">Get access in Telegram</string>
@@ -799,4 +804,35 @@
     <string name="wgk_dns_failed_no_session">Fallback mode: the DNS tunnel did not come up — this network does not let DNS queries reach our server. Try another network, or the standard mode in settings.</string>
     <string name="wgk_dns_failed_no_handshake">Fallback mode: the DNS tunnel is up, but the VPN server did not answer through it. Try again a little later.</string>
     <string name="wgk_dns_failed_start">The fallback mode did not start. Refresh the configuration or choose the standard mode in settings.</string>
+    <string name="wgk_local_port_busy">Cannot connect: local port 127.0.0.1:%1$d is taken by another app, most likely another VPN client. Close that app (or restart the phone) and connect again.</string>
+
+    <!-- The way to connect, chosen on the main screen (2026-12-11): the usual way
+         through VK's relays, or VLESS. Offered only with a VLESS subscription. -->
+    <string name="wgk_protocol_cd">Connection type</string>
+    <string name="wgk_protocol_whitelists">Whitelists</string>
+    <string name="wgk_protocol_vless">Standard VPN</string>
+    <string name="wgk_protocol_whitelists_desc">WireGuard</string>
+    <string name="wgk_protocol_vless_desc">VLESS</string>
+    <string name="wgk_protocol_whitelists_hint">Whitelists\nFor mobile internet under restrictions</string>
+    <string name="wgk_protocol_vless_hint">Standard VPN\nFor Wi‑Fi and mobile networks without whitelists</string>
+    <string name="wgk_protocol_disconnect_first">Disconnect first to change this</string>
+    <string name="wgk_vless_label">VLESS</string>
+    <string name="wgk_vless_server_label">Server</string>
+    <string name="wgk_vless_server_unknown">Not loaded</string>
+    <string name="wgk_vless_server_loading">Loading…</string>
+    <string name="wgk_vless_server_unnamed">Server %d</string>
+    <string name="wgk_vless_servers_load_failed">Could not load the server list</string>
+    <string name="wgk_vless_failed_no_subscription">Could not load the VLESS server list, and there is no saved copy. Check the connection and try again, or connect via Whitelists.</string>
+    <string name="wgk_vless_failed_device_refused">The VLESS subscription did not accept this device — its device limit may be reached.</string>
+    <string name="wgk_vless_failed_device_limit">The VLESS subscription has reached its device limit, and this device was not added. Remove another device to free a slot, or connect via Whitelists.</string>
+    <string name="wgk_vless_failed_unusable">The VLESS server list could not be used. Refresh it, or connect via Whitelists.</string>
+    <string name="wgk_vless_failed_no_traffic">The VLESS server did not answer within %d s. Try another server.</string>
+    <string name="wgk_vless_switch_refused">%1$s did not start — back on the previous server</string>
+    <string name="wgk_vless_switch_no_answer">%1$s did not answer within %2$d s — back on the previous server</string>
+    <string name="wgk_vless_switch_down">The server did not start; the VPN is off</string>
+    <string name="wgk_vless_switch_wait">Wait until it connects</string>
+    <string name="wgk_vless_failed_server_silent">The server does not answer. Try another server</string>
+    <string name="wgk_vless_whitelist_offer_title">A standard VPN does not get through here</string>
+    <string name="wgk_vless_whitelist_offer_body">This network seems to let only whitelisted sites through. Connect through Whitelists?</string>
+    <string name="wgk_vless_whitelist_offer_later">Not now</string>
 </resources>

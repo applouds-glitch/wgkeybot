@@ -32,6 +32,7 @@ import com.wireguard.android.backend.GoBackend
 import com.wireguard.android.backend.Statistics
 import com.wireguard.android.backend.Tunnel
 import com.wireguard.android.backend.TurnBackend
+import com.wireguard.android.backend.XrayLaunch
 import com.wireguard.android.configStore.ConfigStore
 import com.wireguard.android.databinding.ObservableSortedKeyedArrayList
 import com.wireguard.android.fragment.TunnelFailure
@@ -49,7 +50,14 @@ import com.wireguard.android.util.ErrorMessages
 import com.wireguard.android.util.ScreenStateMonitor
 import com.wireguard.android.util.UserKnobs
 import com.wireguard.android.util.applicationScope
+import com.wireguard.android.xray.DirectCheck
+import com.wireguard.android.xray.ProtocolChoice
+import com.wireguard.android.xray.XrayConnect
+import com.wireguard.android.xray.XrayFailure
+import com.wireguard.android.xray.XrayRouting
+import com.wireguard.android.xray.XrayStatus
 import com.wireguard.config.Config
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -94,6 +102,9 @@ class TunnelManager(
     /** Name of the tunnel whose connect is currently in flight, or null. */
     @Volatile private var connectInFlight: String? = null
 
+    /** A connect, or a VLESS server switch, is under way ([connectInFlight]). */
+    val connectBusy: Boolean get() = connectInFlight != null
+
     /**
      * How many user-requested connects are outstanding — queued on [stateMutex] as well
      * as in flight. An automatic restore is not counted: it never paints Connecting, so
@@ -121,6 +132,207 @@ class TunnelManager(
 
     /** Set when a queued request wants the in-flight connect to stop waiting. */
     @Volatile private var abortConnect = false
+
+    /**
+     * The tunnel is a VLESS one, run by Xray-core ([XrayConnect]; chosen on the
+     * main screen, xray.ProtocolChoice): from the start of such a connect until
+     * the tunnel is down again or the connect failed. Everything TURN — the
+     * proxy, its stop, the watchdog's rebuilds, DnsOffer — stays out of such a
+     * session: there is no proxy to start, stop or rebuild, and a failure of
+     * Xray says nothing about VK's relays.
+     */
+    @Volatile var xraySession: Boolean = false
+        private set
+
+    /**
+     * The VLESS session's path is proven: the connect's probe got through, or a
+     * restore (which has no probe) came up with Xray running. What the state
+     * tracker shows Connected on instead of WireGuard's timed handshake stage
+     * (TunnelStatePolicy.Witness). False whenever [xraySession] is.
+     */
+    @Volatile var xrayProven: Boolean = false
+        private set
+
+    /** Marks the VLESS session proven and has the screen say so at once. */
+    private fun markXrayProven() {
+        xrayProven = true
+        getTunnelStateTracker().pollNow()
+    }
+
+    /**
+     * What a VLESS connect that is up does after the proof: books its copy of
+     * the subscription ([proven]: as good, else as it was, XrayConnect) and,
+     * when it ran on the saved copy, fetches the fresh one in the background
+     * — through the tunnel; never restarts it.
+     */
+    private suspend fun afterXrayUp(plan: XrayConnect.Plan, prepared: XrayConnect.Prepared, proven: Boolean) {
+        withContext(Dispatchers.IO) {
+            if (proven) XrayConnect.noteProven(context, prepared) else XrayConnect.noteUndecided(context, prepared)
+        }
+        if (prepared.refreshAfterConnect)
+            applicationScope.launch(Dispatchers.IO) { XrayConnect.refreshAfterConnect(context, plan) }
+    }
+
+    /** What [switchXrayServer] came to. */
+    sealed interface ServerSwitch {
+        /** The new server runs and the probe got through it. */
+        data object Switched : ServerSwitch
+
+        /** The new server did not start or did not answer; the previous one runs again. [message]: for the screen. */
+        data class KeptPrevious(val message: String) : ServerSwitch
+
+        /** Neither runs: the tunnel was brought down. [message]: for the screen. */
+        data class Down(val message: String) : ServerSwitch
+
+        /** A disconnect came in during the switch and goes on. */
+        data object Aborted : ServerSwitch
+
+        /** No settled VLESS session to switch (it ended, or another transition got in first); nothing changed. */
+        data object NotNow : ServerSwitch
+    }
+
+    /**
+     * Runs the VLESS server [name] in the session that is up, without taking
+     * the VPN down (2026-12-13, the user: "vless можно сменить сервер без
+     * отключения, это же дешево"; GoBackend.switchXray restarts Xray on the
+     * same TUN). Serialised with connects and stops on [stateMutex]; while it
+     * runs it counts as a connect in flight, so a disconnect cuts its probe
+     * short, and the screen says "Handshake…" until the new server answered
+     * through the tunnel ([xrayProven] false), as after a connect.
+     *
+     * The choice is stored first: [XrayConnect.prepareSwitch] reads it like a
+     * connect does. If the new server is refused or does not answer within the
+     * connect's probe time, the previous one runs again and the choice goes
+     * back: the user keeps a working tunnel rather than a broken one. Only if
+     * the previous one does not start again either does the tunnel go down.
+     */
+    suspend fun switchXrayServer(name: String): ServerSwitch = withContext(Dispatchers.Main.immediate) {
+        val tunnel = primaryTunnelOrNull() ?: return@withContext ServerSwitch.NotNow
+        val generation = stopGeneration
+        stateMutex.withLock {
+            if (stopGeneration != generation || !xraySession || !xrayProven || tunnel.state != Tunnel.State.UP)
+                return@withLock ServerSwitch.NotNow
+            val backend = getBackend() as? GoBackend ?: return@withLock ServerSwitch.NotNow
+            val previousLaunch = backend.xrayLaunch ?: return@withLock ServerSwitch.NotNow
+            connectInFlight = tunnel.name
+            abortConnect = false
+            try {
+                switchXrayServerLocked(tunnel, backend, name, previousLaunch)
+            } finally {
+                connectInFlight = null
+                if (pendingInstalledPackages.isNotEmpty()) scheduleSplitTunnelReapply()
+            }
+        }
+    }
+
+    private suspend fun switchXrayServerLocked(
+        tunnel: ObservableTunnel,
+        backend: GoBackend,
+        name: String,
+        previousLaunch: XrayLaunch,
+    ): ServerSwitch {
+        val plan = withContext(Dispatchers.IO) { XrayConnect.plan(context) } ?: return ServerSwitch.NotNow
+        val previousName = ProtocolChoice.server(context)
+        val keepPrevious = { ProtocolChoice.restoreServer(context, previousName) }
+        ProtocolChoice.chooseServer(context, name)
+        xrayProven = false
+        getTunnelStateTracker().pollNow()
+        Log.i(TAG, "VLESS: switching to \"$name\" in the running session of ${tunnel.name}")
+        val built = try {
+            withContext(Dispatchers.IO) { XrayConnect.prepareSwitch(context, plan) { abortConnect } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Nothing was stopped: the previous server still runs.
+            if (e !is XrayFailure) Log.w(TAG, "VLESS: preparing the switch failed: ${e.javaClass.simpleName}")
+            keepPrevious()
+            markXrayProven()
+            return ServerSwitch.KeptPrevious(
+                (e as? XrayFailure)?.message ?: context.getString(R.string.wgk_vless_failed_unusable),
+            )
+        }
+        if (abortConnect) {
+            markXrayProven()
+            return ServerSwitch.Aborted
+        }
+        val switched = try {
+            withContext(Dispatchers.IO) { backend.switchXray(built.launch) }
+        } catch (e: Exception) {
+            Log.w(TAG, "VLESS: the switch failed: ${e.javaClass.simpleName}")
+            GoBackend.XraySwitch.NOTHING_RUNS
+        }
+        when (switched) {
+            GoBackend.XraySwitch.SWITCHED -> Unit
+            GoBackend.XraySwitch.KEPT_PREVIOUS -> {
+                keepPrevious()
+                markXrayProven()
+                return ServerSwitch.KeptPrevious(context.getString(R.string.wgk_vless_switch_refused, name))
+            }
+            GoBackend.XraySwitch.NOTHING_RUNS -> return downAfterSwitch(tunnel)
+            GoBackend.XraySwitch.NOT_UP -> {
+                keepPrevious()
+                return ServerSwitch.NotNow
+            }
+        }
+        // As at a connect: a merged profile Xray refused is skipped from now on.
+        val routingKey = built.routingKey
+        if (built.launch.isFallbackTaken && routingKey != null)
+            withContext(Dispatchers.IO) { XrayRouting.noteRefused(context, routingKey) }
+        val probe = withContext(Dispatchers.IO) {
+            XrayConnect.probe(plan.knobs.probeUrl, { abortConnect }) { getBackend().getState(tunnel) == Tunnel.State.UP }
+        }
+        return when (probe) {
+            is XrayConnect.Probe.Ok -> {
+                Log.i(TAG, "VLESS: \"$name\" answered HTTP ${probe.code} through the tunnel after ${probe.afterMs} ms")
+                markXrayProven()
+                ServerSwitch.Switched
+            }
+            XrayConnect.Probe.Aborted -> ServerSwitch.Aborted
+            XrayConnect.Probe.Down -> ServerSwitch.Down(context.getString(R.string.wgk_vless_switch_down))
+            is XrayConnect.Probe.Failed -> {
+                Log.w(TAG, "VLESS: nothing through \"$name\" within ${XrayConnect.PROBE_TIMEOUT_MS} ms " +
+                    "(${probe.lastProblem}) — back to the previous server")
+                val back = try {
+                    withContext(Dispatchers.IO) { backend.switchXray(previousLaunch) }
+                } catch (e: Exception) {
+                    Log.w(TAG, "VLESS: the way back failed: ${e.javaClass.simpleName}")
+                    GoBackend.XraySwitch.NOTHING_RUNS
+                }
+                if (back == GoBackend.XraySwitch.SWITCHED) {
+                    keepPrevious()
+                    markXrayProven()
+                    ServerSwitch.KeptPrevious(context.getString(
+                        R.string.wgk_vless_switch_no_answer, name, (XrayConnect.PROBE_TIMEOUT_MS / 1000).toInt(),
+                    ))
+                } else {
+                    downAfterSwitch(tunnel)
+                }
+            }
+        }
+    }
+
+    /** A switch left nothing running: the tunnel goes down as after a failed connect. */
+    private suspend fun downAfterSwitch(tunnel: ObservableTunnel): ServerSwitch {
+        Log.w(TAG, "VLESS: no server runs after the switch — bringing ${tunnel.name} down")
+        UserKnobs.setRunningTunnels(runningTunnelNamesExcluding(tunnel.name))
+        val state = try {
+            withContext(Dispatchers.IO) { getBackend().setState(tunnel, Tunnel.State.DOWN, null) }
+        } catch (e: Exception) {
+            Log.w(TAG, "VLESS: teardown after the switch failed: ${e.javaClass.simpleName}")
+            withContext(Dispatchers.IO) { getBackend().getState(tunnel) }
+        }
+        withContext(NonCancellable) {
+            if (state != Tunnel.State.UP) {
+                (getBackend() as? GoBackend)?.setXrayLaunch(null)
+                xraySession = false
+                xrayProven = false
+                cancelHandshakeWatchdog(tunnel.name)
+            }
+            tunnel.onStateChanged(state)
+            saveState()
+        }
+        return ServerSwitch.Down(context.getString(R.string.wgk_vless_switch_down))
+    }
 
     private fun addToList(name: String, config: Config?, state: Tunnel.State): ObservableTunnel {
         val tunnel = ObservableTunnel(this, name, config, state)
@@ -640,7 +852,7 @@ class TunnelManager(
             if (connectInFlight == tunnel.name) {
                 Log.d(TAG, "Disconnect requested during connect — aborting ${tunnel.name}")
                 abortConnect = true
-                getTurnProxyManager().beginUserStop()
+                if (!xraySession) getTurnProxyManager().beginUserStop()
             }
         }
 
@@ -690,7 +902,18 @@ class TunnelManager(
 
         // Hoisted above the try so the post-failure cleanup block can read them.
         val turn = tunnel.turnSettings
-        val turnEnabled = turn != null && turn.enabled
+        // VLESS chosen on the main screen, or nothing chosen (the default), with
+        // a subscription to take it from (xray.VlessRules), makes this connect
+        // run Xray-core instead of WireGuard.
+        // Null otherwise, and the connect goes on exactly as before VLESS. Read
+        // here, so the tile, the widget, the notification and a restore connect
+        // the way the screen shows too.
+        val xray = if (state == Tunnel.State.UP)
+            withContext(Dispatchers.IO) { XrayConnect.plan(context) } else null
+        // An Xray session is "TURN not enabled" on every branch below, the stop
+        // included: no proxy, no rewritten config, no DnsOffer bookings.
+        val xrayRun = if (state == Tunnel.State.UP) xray != null else xraySession
+        val turnEnabled = !xrayRun && turn != null && turn.enabled
         // TOGGLE is resolved by the caller, so state is UP or DOWN here.
         val shouldStartTurn = state == Tunnel.State.UP
 
@@ -698,6 +921,44 @@ class TunnelManager(
         var throwable: Throwable? = null
         try {
             var configToUse = tunnel.getConfigAsync()
+            // Set when a stop came in while the subscription was being fetched:
+            // the tunnel is then not brought up at all.
+            var xrayAbortedEarly = false
+            // This connect's launch, to see whether Xray refused its routing profile.
+            var xrayPrepared: XrayConnect.Prepared? = null
+
+            if (shouldStartTurn && xray == null && xraySession) {
+                // Whatever an earlier Xray connect armed is not this session's. Both
+                // are set and cleared together, so with no session nothing is armed.
+                Log.i(TAG, "VLESS is off for this connect of ${tunnel.name}")
+                (getBackend() as? GoBackend)?.setXrayLaunch(null)
+                xraySession = false
+                xrayProven = false
+            }
+            if (shouldStartTurn && xray != null) {
+                xrayProven = false
+                xraySession = true
+                Log.i(TAG, "VLESS: this connect of ${tunnel.name} runs Xray-core, not WireGuard " +
+                    "(subscription: ${xray.sourceName}; mtu=${xray.knobs.mtu}, dns=${xray.knobs.dns}, " +
+                    "ipv6=${xray.knobs.ipv6}, xrayidx=${xray.knobs.index ?: "none"}, log=${xray.knobs.logLevel})")
+                val backend = getBackend() as? GoBackend ?: run {
+                    Log.e(TAG, "VLESS: the backend is not GoBackend")
+                    throw XrayFailure(context.getString(R.string.wgk_vless_failed_unusable))
+                }
+                // The subscription and, with a routing profile, its geo files:
+                // a wait for missing ones ends early on a queued stop.
+                val prepared = withContext(Dispatchers.IO) { XrayConnect.prepareLaunch(context, xray) { abortConnect } }
+                if (abortConnect) {
+                    Log.d(TAG, "Connect aborted while the Xray subscription was read — not bringing ${tunnel.name} up")
+                    xrayAbortedEarly = true
+                    withContext(Dispatchers.IO) { XrayConnect.noteUndecided(context, prepared) }
+                } else {
+                    // Armed until the tunnel is down again: GoBackend's every UP
+                    // in between is an Xray one (see setXrayLaunch).
+                    backend.setXrayLaunch(prepared.launch)
+                    xrayPrepared = prepared
+                }
+            }
 
             // Stop TURN when tunnel goes DOWN
             val shouldStopTurn = state == Tunnel.State.DOWN
@@ -765,7 +1026,80 @@ class TunnelManager(
             }
 
             // WireGuard stops first, then TURN — mirror image of connect order
-            newState = withContext(Dispatchers.IO) { getBackend().setState(tunnel, state, configToUse) }
+            if (!xrayAbortedEarly)
+                newState = withContext(Dispatchers.IO) { getBackend().setState(tunnel, state, configToUse) }
+
+            // Xray refused the config with the panel's routing profile and runs
+            // the server without it (XrayLaunch.start): later connects skip the
+            // profile until the panel changes it, rather than be refused again.
+            // Only once the fallback is up — refused as well, the server's own
+            // config is at fault, not the profile.
+            xrayPrepared?.let { p ->
+                if (newState == Tunnel.State.UP && p.launch.isFallbackTaken && p.routingKey != null)
+                    withContext(Dispatchers.IO) { XrayRouting.noteRefused(context, p.routingKey) }
+            }
+
+            // A VLESS session has no WireGuard handshake to wait for. What stands
+            // in for it: a request from this process through the tunnel (TUN → Xray
+            // → server). Same rules as the wait below — skipped on restore, a queued
+            // stop ends it quietly, a failure takes the tunnel down and says why.
+            if (newState == Tunnel.State.UP && shouldStartTurn && !restore && xray != null) {
+                val probe = withContext(Dispatchers.IO) {
+                    XrayConnect.probe(xray.knobs.probeUrl, { abortConnect }) { getBackend().getState(tunnel) == Tunnel.State.UP }
+                }
+                if (probe is XrayConnect.Probe.Ok) {
+                    Log.i(TAG, "VLESS: the probe got HTTP ${probe.code} through the tunnel after ${probe.afterMs} ms")
+                    // The proof a handshake gives in the other mode: Connected now.
+                    markXrayProven()
+                    xrayPrepared?.let { afterXrayUp(xray, it, proven = true) }
+                } else {
+                    val stillUp = withContext(Dispatchers.IO) { getBackend().getState(tunnel) } == Tunnel.State.UP
+                    // A stop, ours or another's, proves nothing about the copy. A
+                    // failed probe leaves it booked as not proven (XrayConnect).
+                    if (abortConnect || !stillUp)
+                        xrayPrepared?.let { p -> withContext(Dispatchers.IO) { XrayConnect.noteUndecided(context, p) } }
+                    if (stillUp && abortConnect) {
+                        Log.d(TAG, "Connect aborted — bringing ${tunnel.name} down for the queued request")
+                        UserKnobs.setRunningTunnels(runningTunnelNamesExcluding(tunnel.name))
+                        newState = withContext(Dispatchers.IO) { getBackend().setState(tunnel, Tunnel.State.DOWN, null) }
+                    } else if (stillUp) {
+                        // Read before the teardown below stops the instance.
+                        val status = withContext(Dispatchers.IO) { XrayStatus.parse(TurnBackend.wgXrayStatus()) }
+                        val problem = (probe as? XrayConnect.Probe.Failed)?.lastProblem ?: probe.toString()
+                        Log.w(TAG, "VLESS: nothing through the tunnel within ${XrayConnect.PROBE_TIMEOUT_MS} ms " +
+                            "($problem; Xray running=${status?.running}, up=${status?.upBytes}, down=${status?.downBytes}, " +
+                            "last error: ${status?.lastError.orEmpty()}) — aborting ${tunnel.name}")
+                        UserKnobs.setRunningTunnels(runningTunnelNamesExcluding(tunnel.name))
+                        newState = withContext(Dispatchers.IO) { getBackend().setState(tunnel, Tunnel.State.DOWN, null) }
+                        // Outside the tunnel now: is it the server, or a network that
+                        // lets only whitelisted sites through (DirectCheck, as iOS)?
+                        val direct = if (abortConnect) null else withContext(Dispatchers.IO) {
+                            DirectCheck.run(getTurnProxyManager().physicalNetwork)
+                        }
+                        direct?.let {
+                            Log.i(TAG, "VLESS: direct check: google ${it.google}, domestic ${it.domestic}, " +
+                                "verdict ${it.verdict}, ${it.ms} ms")
+                        }
+                        throw XrayFailure(
+                            if (direct?.verdict == DirectCheck.Verdict.SERVER)
+                                context.getString(R.string.wgk_vless_failed_server_silent)
+                            else
+                                context.getString(
+                                    R.string.wgk_vless_failed_no_traffic, (XrayConnect.PROBE_TIMEOUT_MS / 1000).toInt(),
+                                ),
+                            direct?.verdict,
+                        )
+                    } else {
+                        newState = Tunnel.State.DOWN
+                    }
+                }
+            }
+            // A restore skips the probe: Xray running is all there is to go on,
+            // so the screen says Connected now, and the copy stays as booked.
+            if (newState == Tunnel.State.UP && shouldStartTurn && restore && xray != null) {
+                markXrayProven()
+                xrayPrepared?.let { afterXrayUp(xray, it, proven = false) }
+            }
 
             // Atomic connect: the backend reports UP the moment the TUN interface is
             // created, before any WireGuard handshake. If DPI blocks the TURN path the
@@ -775,7 +1109,7 @@ class TunnelManager(
             // Skipped for restore (auto-reconnect): there the tunnel comes up
             // optimistically and the handshake watchdog handles a dead connection —
             // tearing down here would clear runningTunnels and disable auto-reconnect.
-            if (newState == Tunnel.State.UP && shouldStartTurn && !restore) {
+            if (newState == Tunnel.State.UP && shouldStartTurn && !restore && xray == null) {
                 // The DNS mode raises a tunnel session before the first handshake
                 // can even leave: seconds through the built-in resolvers, up to 82 s
                 // through a lone slow one (2026-12-03).
@@ -787,6 +1121,10 @@ class TunnelManager(
                     // This transport got through here: its failure, if any, is history (DnsOffer).
                     DnsOffer.noteSuccess(context, getTurnProxyManager().relayOverTcp(turn!!))
                 }
+                // The VLESS subscription with no saved copy: fetched now, through
+                // this tunnel, where the panel may answer when the network does not
+                // (XrayConnect.fetchIfMissing, as iOS).
+                if (handshakeOk) XrayConnect.fetchIfMissingInBackground(context, "WireGuard connected")
                 if (!handshakeOk) {
                     val stillUp = withContext(Dispatchers.IO) { getBackend().getState(tunnel) } == Tunnel.State.UP
                     if (stillUp && abortConnect) {
@@ -844,6 +1182,13 @@ class TunnelManager(
                 } catch (cleanupError: Throwable) {
                     Log.w(TAG, "Post-failure cleanup error: ${Log.getStackTraceString(cleanupError)}")
                 }
+            }
+            // The Xray session ends with the tunnel: down after a stop, or never up
+            // after a connect that failed. Disarmed, so no later UP runs Xray by itself.
+            if (xrayRun && newState != Tunnel.State.UP) {
+                (getBackend() as? GoBackend)?.setXrayLaunch(null)
+                xraySession = false
+                xrayProven = false
             }
             tunnel.onStateChanged(newState)
             saveState()
@@ -925,6 +1270,9 @@ class TunnelManager(
             val course = WatchdogCourse(System.currentTimeMillis())
             val conflict = PeerConflictAlert()
             var waitingForNetwork = false
+            // Once per session, at the first handshake seen: a restore (always-on,
+            // a reboot) has no connect to ask for the missing VLESS subscription.
+            var subscriptionAsked = false
             // A notice about another device must not outlive the tunnel it was about.
             try { while (isActive) {
                 awaitNextWatchdogPoll()
@@ -940,6 +1288,10 @@ class TunnelManager(
                     .mapNotNull { stats.peer(it)?.latestHandshakeEpochMillis }
                     .maxOrNull() ?: 0L
                 val tx = stats.totalTx()
+                if (!subscriptionAsked && !xraySession && latestHandshake > 0L) {
+                    subscriptionAsked = true
+                    XrayConnect.fetchIfMissingInBackground(context, "WireGuard session")
+                }
                 // No physical network is waiting, not a dead route — see
                 // HandshakeWatchdog.isDeadPoll. Logged on the transitions only, so an
                 // outage shows up as one line in and one line out.
@@ -951,10 +1303,16 @@ class TunnelManager(
                     else
                         "Handshake watchdog: physical network is back for ${tunnel.name} — counting again")
                 }
+                // A VLESS session: its handshake is synthetic (GoBackend reports
+                // "now" while the instance runs, see XrayStatistics), so the course
+                // below stays quiet while Xray lives and turns dead once it stopped.
+                // Nothing TURN or WireGuard applies to it: no peer conflict to read
+                // off WireGuard's log, no relays to be silent, no transport to rebuild.
+                val xrayNow = xraySession
                 // The config up on another device too (PeerConflictAlert): told, not
                 // acted on — the watchdog's own course is left as it is, and it does
                 // not fire anyway, the handshakes completing every few seconds.
-                when (conflict.poll(TurnBackend.wgPeerConflictSeconds())) {
+                if (!xrayNow) when (conflict.poll(TurnBackend.wgPeerConflictSeconds())) {
                     PeerConflictAlert.Step.ALERT -> {
                         Log.w(TAG, "Handshake watchdog: ${tunnel.name}'s config looks to be in use on another device — telling the user")
                         notifyAlert(
@@ -971,7 +1329,7 @@ class TunnelManager(
                 }
                 // No relay answering over the network holds the rebuilds (see
                 // WatchdogCourse): asked only of the proxy running for this tunnel.
-                val pathSilent = getTurnProxyManager().activeTunnel == tunnel.name &&
+                val pathSilent = !xrayNow && getTurnProxyManager().activeTunnel == tunnel.name &&
                     TurnBackend.wgTurnPathSilentSeconds() > 0
                 when (val step = course.poll(now, latestHandshake, tx, hasNetwork, pathSilent)) {
                     WatchdogCourse.Step.NONE -> Unit
@@ -980,7 +1338,12 @@ class TunnelManager(
                     WatchdogCourse.Step.HOLD ->
                         Log.i(TAG, "Handshake watchdog: ${tunnel.name} has no working connection, and no relay answers " +
                             "over the network — not rebuilding: a new transport or credential would not reach them either")
-                    WatchdogCourse.Step.REBUILD, WatchdogCourse.Step.REBUILD_NEW_CREDENTIALS -> {
+                    WatchdogCourse.Step.REBUILD, WatchdogCourse.Step.REBUILD_NEW_CREDENTIALS -> if (xrayNow) {
+                        Log.w(TAG, "Handshake watchdog: ${tunnel.name}'s Xray instance is not running — " +
+                            "no TURN transport to rebuild in a VLESS session")
+                        tearDownDeadTunnel(tunnel)
+                        return@launch
+                    } else {
                         Log.w(TAG, "Handshake watchdog: ${tunnel.name} has no working connection — " +
                             "rebuild ${course.rebuilds}/${WatchdogCourse.REBUILDS}")
                         val newCredentials = step == WatchdogCourse.Step.REBUILD_NEW_CREDENTIALS
@@ -1011,7 +1374,7 @@ class TunnelManager(
                         // too, over the other transport, offers the DNS mode (DnsOffer).
                         val turn = tunnel.turnSettings
                         val manager = getTurnProxyManager()
-                        if (turn != null && turn.enabled && !manager.dnsModeActive)
+                        if (!xrayNow && turn != null && turn.enabled && !manager.dnsModeActive)
                             DnsOffer.noteFailure(context, manager.relayOverTcp(turn), manager.physicalNetworkHandle)
                         tearDownDeadTunnel(tunnel)
                         return@launch

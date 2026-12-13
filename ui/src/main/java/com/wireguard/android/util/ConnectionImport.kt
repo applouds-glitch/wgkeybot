@@ -42,7 +42,7 @@ object ConnectionImport {
                 throw FetchException(e)
             }
             is ConnectionLink.Input.Embedded -> ApiClient.InitResponse(
-                input.accessToken, input.subscriptionExpiresAt, input.config, null, null,
+                input.accessToken, input.subscriptionExpiresAt, input.config, null, null, null,
             )
         }
         val config = try {
@@ -61,6 +61,6 @@ object ConnectionImport {
         val hash = MessageDigest.getInstance("SHA-256")
             .digest(response.config.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        auth.saveConnection(response.accessToken, response.subscriptionExpiresAt, hash)
+        auth.saveConnection(response.accessToken, response.subscriptionExpiresAt, hash, response.subscriptionUrl)
     }
 }

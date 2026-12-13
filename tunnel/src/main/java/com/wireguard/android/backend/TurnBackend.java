@@ -456,6 +456,52 @@ public final class TurnBackend {
     @Nullable
     public static native String wgDnsTransportStatus();
 
+    /** {@link #wgXrayStart}: Xray is running on the TUN. */
+    public static final int XRAY_OK = 0;
+    /** {@link #wgXrayStart}: Xray-core refused the config. */
+    public static final int XRAY_CONFIG_REJECTED = -1;
+    /** {@link #wgXrayStart}: an instance is running already; {@link #wgXrayStop} it first. */
+    public static final int XRAY_ALREADY_RUNNING = -2;
+    /** {@link #wgXrayStart}: the config was taken, but the instance did not start. */
+    public static final int XRAY_START_FAILED = -3;
+
+    /**
+     * VLESS (the app's Xray-core mode): turns a Happ-style JSON
+     * subscription into a config Xray-core can run on our TUN (native, pure: no
+     * network, no state). {@code subscriptionBody} is the provider's answer — a
+     * JSON array of complete Xray configs, or one config object; {@code index}
+     * picks one of them; {@code optionsJson} is {@code {"mtu":…,"log_level":…}}.
+     * Native puts a {@code tun} inbound in place of the provider's inbounds,
+     * strips api/metrics and sets the logging. Returns JSON {@code {error, count,
+     * index, remarks: [names], config}}, config being the runnable Xray JSON as a
+     * string; on failure error is non-empty and config "". The error never holds
+     * the payload — the body carries UUIDs and keys.
+     */
+    @Nullable
+    public static native String wgXrayPrepare(String subscriptionBody, int index, String optionsJson);
+
+    /**
+     * Starts Xray-core on the TUN {@code tunFd} with {@code configJson} (Prepare's
+     * {@code config}); {@code optionsJson} is {@code {"asset_dir":…,"log_level":…}},
+     * asset_dir holding geoip.dat/geosite.dat if the config's routing needs them.
+     * Native takes ownership of {@code tunFd} on every return path: pass
+     * {@link android.os.ParcelFileDescriptor#detachFd()}. Xray's own sockets are
+     * protected and bound like the TURN proxy's ({@link #wgSetVpnService},
+     * {@link #wgSetNetwork}), so the VpnService must be registered first
+     * ({@link #waitForVpnServiceRegistered}). Returns one of the XRAY_* codes.
+     */
+    public static native int wgXrayStart(int tunFd, String configJson, String optionsJson);
+
+    /** Stops the Xray instance; blocks until it is gone. Idempotent. */
+    public static native void wgXrayStop();
+
+    /**
+     * The Xray instance as JSON: {@code {running, since_ms, up_bytes, down_bytes,
+     * last_error, version}}. Cheap: may be polled once a second.
+     */
+    @Nullable
+    public static native String wgXrayStatus();
+
     /**
      * The user has just unlocked the device: every native stream asks its relay
      * whether its allocation survived the pause and listens for a probe's echo,

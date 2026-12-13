@@ -58,6 +58,19 @@
                     android:paddingEnd="16dp"
                     android:paddingBottom="@dimen/wgk_screen_pad_bottom">
 
+                    <!-- The way to connect, Whitelists or VLESS: at the top of the
+                         stack, right under the profile card, so the weighted
+                         spacer below still presses the button down to the status
+                         card. Gone without a VLESS subscription
+                         (TunnelListFragment.renderProtocol). No margin of its own
+                         under it: the ring's outer halo is the gap. -->
+                    <include
+                        android:id="@+id/wgk_protocol_switch"
+                        layout="@layout/view_wgk_protocol_switch"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:visibility="gone" />
+
                     <!-- All the slack sits here, above the control, so the button and
                          its caption are pressed down against the status card instead
                          of floating in the middle of the screen. Safe to weight only
@@ -128,6 +141,13 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:orientation="vertical">
+                            <!-- One of the two, never both: the VLESS server while
+                                 VLESS is chosen, sharing otherwise (renderProtocol). -->
+                            <include
+                                android:id="@+id/wgk_vless_server"
+                                layout="@layout/view_wgk_vless_server"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content" />
                             <include
                                 android:id="@+id/wgk_tether_panel"
                                 layout="@layout/view_wgk_tether_panel"
@@ -186,7 +206,7 @@
                         android:layout_gravity="center"
                         android:contentDescription="@null"
                         android:src="@drawable/ic_key"
-                        app:tint="@color/wgk_primary" />
+                        app:tint="@color/wgk_key_glyph" />
                 </FrameLayout>
 
                 <TextView

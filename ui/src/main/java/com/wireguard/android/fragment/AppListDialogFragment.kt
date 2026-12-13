@@ -27,6 +27,7 @@ import com.wireguard.android.databinding.AppListDialogFragmentBinding
 import com.wireguard.android.databinding.ObservableKeyedArrayList
 import com.wireguard.android.model.ApplicationData
 import com.wireguard.android.util.ErrorMessages
+import com.wireguard.android.util.VpnSeekingApps
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -35,6 +36,7 @@ class AppListDialogFragment : DialogFragment() {
     private val appData = ObservableKeyedArrayList<String, ApplicationData>()
     private var currentlySelectedApps = emptyList<String>()
     private var initiallyExcluded = false
+    private var wizardStart = false
     private var binding: AppListDialogFragmentBinding? = null
     private val allAppData = mutableListOf<ApplicationData>()
     private var showSystemApps = false
@@ -45,6 +47,7 @@ class AppListDialogFragment : DialogFragment() {
         setStyle(STYLE_NORMAL, R.style.Theme_WGKeyBot_FullScreen)
         currentlySelectedApps = (arguments?.getStringArrayList(KEY_SELECTED_APPS) ?: emptyList())
         initiallyExcluded = arguments?.getBoolean(KEY_IS_EXCLUDED) ?: false
+        wizardStart = arguments?.getBoolean(KEY_WIZARD_START) ?: false
     }
 
     override fun onStart() {
@@ -111,6 +114,8 @@ class AppListDialogFragment : DialogFragment() {
             updateButtons()
         }
 
+        b.btnVpnApps.setOnClickListener { selectVpnSeekingApps() }
+
         b.btnCancel.setOnClickListener { dismissAllowingStateLoss() }
         b.btnApply.setOnClickListener { setSelectionAndDismiss() }
 
@@ -129,8 +134,17 @@ class AppListDialogFragment : DialogFragment() {
         lifecycleScope.launch(Dispatchers.Default) {
             try {
                 val applicationData: MutableList<ApplicationData> = ArrayList()
+                // The first-launch wizard's tab opens on the apps it preselects, ticked
+                // only where installed (VpnSeekingApps.wizardStart); otherwise the saved list.
+                var startSelection: Collection<String> = currentlySelectedApps
                 withContext(Dispatchers.IO) {
                     val packageInfos = getPackagesHoldingPermissions(pm, arrayOf(Manifest.permission.INTERNET))
+                    if (wizardStart) {
+                        startSelection = VpnSeekingApps.wizardStart(
+                            initiallyExcluded,
+                            packageInfos.map { it.packageName }.filter { it != activity.packageName },
+                        )
+                    }
                     packageInfos.forEach {
                         val packageName = it.packageName
                         // Our own app must always route through the tunnel (config
@@ -141,7 +155,7 @@ class AppListDialogFragment : DialogFragment() {
                                 (appInfo.flags and android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
                         val data = ApplicationData(
                             appInfo.loadIcon(pm), appInfo.loadLabel(pm).toString(),
-                            packageName, currentlySelectedApps.contains(packageName), isSystem
+                            packageName, startSelection.contains(packageName), isSystem
                         )
                         applicationData.add(data)
                         data.addOnPropertyChangedCallback(object : Observable.OnPropertyChangedCallback() {
@@ -158,6 +172,7 @@ class AppListDialogFragment : DialogFragment() {
                 withContext(Dispatchers.Main.immediate) {
                     allAppData.clear()
                     allAppData.addAll(applicationData)
+                    if (wizardStart) revealSystemApps(startSelection.toSet())
                     applyFilter()
                     updateButtons()
                 }
@@ -196,6 +211,34 @@ class AppListDialogFragment : DialogFragment() {
         b.infoText.text = getString(
             if (tabPos == 0) R.string.wgk_split_exclude_hint else R.string.wgk_split_include_hint
         )
+        // Exclude tab only: in the Include tab these apps are outside the VPN by
+        // being unselected, and a selection made there is left as it is.
+        b.vpnAppsGroup.visibility = if (tabPos == 0) View.VISIBLE else View.GONE
+    }
+
+    /**
+     * The preset of apps that look for a VPN (2026-12-12, the user): ticks the ones
+     * the screen lists, adds to the selection, removes nothing; Apply still saves.
+     */
+    private fun selectVpnSeekingApps() {
+        val b = binding ?: return
+        // Still loading: nothing listed yet to match against.
+        if (allAppData.isEmpty()) return
+        val outcome = VpnSeekingApps.addTo(
+            listed = allAppData.map { it.packageName },
+            selected = allAppData.filter { it.isSelected }.map { it.packageName },
+        )
+        val added = outcome.added.toSet()
+        allAppData.forEach { if (it.packageName in added) it.isSelected = true }
+        revealSystemApps(added)
+        updateButtons()
+        val message = when (outcome.result) {
+            VpnSeekingApps.Result.ADDED -> getString(R.string.wgk_split_vpn_apps_added, outcome.added.size)
+            VpnSeekingApps.Result.ALREADY_SELECTED ->
+                getString(R.string.wgk_split_vpn_apps_already, outcome.alreadySelected)
+            VpnSeekingApps.Result.NONE_INSTALLED -> getString(R.string.wgk_split_vpn_apps_none)
+        }
+        Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
     }
 
     private fun updateButtons() {
@@ -212,6 +255,20 @@ class AppListDialogFragment : DialogFragment() {
             getString(R.string.wgk_split_apply)
         else
             getString(R.string.wgk_split_apply_n, numSelected)
+    }
+
+    /**
+     * A preinstalled app (Gosuslugi, Mir Pay on phones sold in Russia) may be a system
+     * app the list hides by default. Show them when a preset ticked one, so every tick
+     * the preset made is one the user can see and untick.
+     */
+    private fun revealSystemApps(ticked: Set<String>) {
+        val b = binding ?: return
+        if (showSystemApps || allAppData.none { it.isSystem && it.packageName in ticked }) return
+        b.systemAppsRow.visibility = View.VISIBLE
+        b.systemAppsDivider.visibility = View.VISIBLE
+        // Its listener sets showSystemApps and filters the list again.
+        b.showSystemAppsCheckbox.isChecked = true
     }
 
     private fun setSelectionAndDismiss() {
@@ -231,11 +288,21 @@ class AppListDialogFragment : DialogFragment() {
         const val KEY_SELECTED_APPS = "selected_apps"
         const val KEY_IS_EXCLUDED = "is_excluded"
         const val REQUEST_SELECTION = "request_selection"
+        private const val KEY_WIZARD_START = "wizard_start"
 
-        fun newInstance(selectedApps: ArrayList<String?>?, isExcluded: Boolean): AppListDialogFragment {
+        /**
+         * @param wizardStart opened from the first-launch wizard: [selectedApps] is
+         *   ignored and the tab starts from [VpnSeekingApps.wizardStart].
+         */
+        fun newInstance(
+            selectedApps: ArrayList<String?>?,
+            isExcluded: Boolean,
+            wizardStart: Boolean = false,
+        ): AppListDialogFragment {
             val extras = Bundle()
             extras.putStringArrayList(KEY_SELECTED_APPS, selectedApps)
             extras.putBoolean(KEY_IS_EXCLUDED, isExcluded)
+            extras.putBoolean(KEY_WIZARD_START, wizardStart)
             val fragment = AppListDialogFragment()
             fragment.arguments = extras
             return fragment

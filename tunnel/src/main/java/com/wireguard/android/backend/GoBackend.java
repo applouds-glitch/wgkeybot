@@ -13,6 +13,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.net.IpPrefix;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.os.PowerManager;
@@ -33,6 +34,10 @@ import com.wireguard.util.NonNullForAll;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.IOException;
 import java.net.InetAddress;
 import java.util.Collections;
 import java.util.HashSet;
@@ -61,14 +66,180 @@ public final class GoBackend implements Backend {
     private static final AtomicReference<CompletableFuture<VpnService>> vpnServiceRef =
             new AtomicReference<>(new CompletableFuture<>());
 
+    // A VLESS (Xray-core) tunnel's TUN: XrayLaunch.TUN_ADDRESS_V4 and _V6.
+    private static final String XRAY_ADDRESS_V4 = XrayLaunch.TUN_ADDRESS_V4;
+    private static final int XRAY_PREFIX_V4 = XrayLaunch.TUN_PREFIX_V4;
+    private static final String XRAY_ADDRESS_V6 = XrayLaunch.TUN_ADDRESS_V6;
+    private static final int XRAY_PREFIX_V6 = XrayLaunch.TUN_PREFIX_V6;
+
     private final Context context;
     @Nullable private Config currentConfig;
     @Nullable private Tunnel currentTunnel;
     private int currentTunnelHandle = -1;
+    // The running tunnel is an Xray one: it has no WireGuard handle
+    // (currentTunnelHandle stays -1), so "up" is isTunnelUp(), never the handle alone.
+    private boolean currentTunnelIsXray;
+    @Nullable private volatile XrayLaunch armedXray;
+    // A VLESS session's TUN, kept open while Xray runs on a duplicate of it, and
+    // the launch running there: another server starts on the same interface
+    // (switchXray) without the VPN going down. Both under xrayLock — the
+    // service's onDestroy drops them from the main thread.
+    private final Object xrayLock = new Object();
+    @Nullable private ParcelFileDescriptor xrayTun;
+    @Nullable private XrayLaunch runningXray;
+
+    /** What {@link #switchXray} came to. */
+    public enum XraySwitch {
+        /** The new server runs: on the same interface, or one built again for it. */
+        SWITCHED,
+        /** Xray refused the new server; the previous one runs again. */
+        KEPT_PREVIOUS,
+        /** Neither started: the interface is up with nothing behind it. Bring the tunnel down. */
+        NOTHING_RUNS,
+        /** No VLESS tunnel is up to switch. */
+        NOT_UP,
+    }
 
     public GoBackend(final Context context) {
         SharedLibraryLoader.loadSharedLibrary(context, "wg-go");
         this.context = context;
+    }
+
+    /**
+     * Arms or disarms a VLESS (Xray-core) launch; the app arms it when VLESS is
+     * chosen on its main screen. While armed, every UP brings the tunnel up on
+     * Xray-core with this launch instead of WireGuard — the DOWN+UP re-applies
+     * the app makes on its own (a config change while up, a rename) included,
+     * so a config refresh in the middle of a session does not quietly bring up
+     * bare WireGuard. A tunnel already up stays as it came up; the next UP takes
+     * whatever is armed then. Null disarms.
+     */
+    public void setXrayLaunch(@Nullable final XrayLaunch launch) {
+        armedXray = launch;
+    }
+
+    /** The launch armed now ({@link #setXrayLaunch}); null: none. */
+    @Nullable
+    public XrayLaunch getXrayLaunch() {
+        return armedXray;
+    }
+
+    /**
+     * Runs another VLESS server in the session that is up (2026-12-13, the
+     * user: "vless можно сменить сервер без отключения, это же дешево"). The
+     * VpnService and its interface stay: Xray stops and starts again with
+     * {@code next} on a duplicate of the TUN this backend kept. A launch that
+     * wants another interface (MTU, DNS, IPv6, prefixes left out: a routing
+     * profile that changed since the connect) gets one built in the same
+     * service — Android swaps the interface, the VPN stays up. Cheaper than
+     * the Happ client, which takes its whole service down and starts it again
+     * for this. If Xray refuses {@code next}, the previous launch runs again.
+     * {@code next} becomes the armed launch only once it runs. Blocking; the
+     * app serialises it with its connects and stops.
+     */
+    public XraySwitch switchXray(final XrayLaunch next) throws Exception {
+        final XrayLaunch previous;
+        final ParcelFileDescriptor tun;
+        synchronized (xrayLock) {
+            previous = runningXray;
+            tun = xrayTun;
+        }
+        final Tunnel tunnel = currentTunnel;
+        final Config config = currentConfig;
+        if (!currentTunnelIsXray || previous == null || tun == null || tunnel == null || config == null)
+            return XraySwitch.NOT_UP;
+        if (!next.sameInterface(previous))
+            return rebuildXray(tunnel, config, next, previous);
+        TurnBackend.wgXrayStop();
+        int rc = startXrayOn(tun, next);
+        if (rc == TurnBackend.XRAY_OK) {
+            synchronized (xrayLock) {
+                if (xrayTun == tun)
+                    runningXray = next;
+            }
+            armedXray = next;
+            Log.i(TAG, "Xray: another server runs on the same TUN");
+            return XraySwitch.SWITCHED;
+        }
+        Log.w(TAG, "Xray: the new server did not start (" + rc + "); the previous one again");
+        rc = startXrayOn(tun, previous);
+        if (rc == TurnBackend.XRAY_OK)
+            return XraySwitch.KEPT_PREVIOUS;
+        Log.e(TAG, "Xray: the previous server did not start again either (" + rc + ")");
+        return XraySwitch.NOTHING_RUNS;
+    }
+
+    /** {@link #switchXray} for a launch that wants another interface: built in the running service. */
+    private XraySwitch rebuildXray(final Tunnel tunnel, final Config config, final XrayLaunch next,
+                                   final XrayLaunch previous) throws Exception {
+        final VpnService service;
+        try {
+            service = vpnServiceRef.get().get(0, TimeUnit.NANOSECONDS);
+        } catch (final TimeoutException e) {
+            return XraySwitch.NOT_UP;
+        }
+        // Android replaces the interface on establish(): the old one is gone
+        // from here on, and the Xray instance on it with it.
+        final ParcelFileDescriptor tun = establishXrayTun(service, tunnel, config, next);
+        TurnBackend.wgXrayStop();
+        int rc;
+        try {
+            rc = startXrayOn(tun, next);
+            if (rc == TurnBackend.XRAY_OK) {
+                keepXrayTun(tun, next);
+                armedXray = next;
+                Log.i(TAG, "Xray: another server runs on a TUN built again for it");
+                return XraySwitch.SWITCHED;
+            }
+            Log.w(TAG, "Xray: the new server did not start (" + rc + "); the previous one again");
+            rc = startXrayOn(tun, previous);
+        } catch (final Exception e) {
+            closeQuietly(tun);
+            throw e;
+        }
+        // Kept either way: the tunnel's teardown closes it.
+        keepXrayTun(tun, previous);
+        if (rc == TurnBackend.XRAY_OK)
+            return XraySwitch.KEPT_PREVIOUS;
+        Log.e(TAG, "Xray: the previous server did not start again either (" + rc + ")");
+        return XraySwitch.NOTHING_RUNS;
+    }
+
+    /** Keeps {@code tun} as the session's interface, running {@code launch}; closes the one kept before. */
+    private void keepXrayTun(final ParcelFileDescriptor tun, final XrayLaunch launch) {
+        final ParcelFileDescriptor old;
+        synchronized (xrayLock) {
+            old = xrayTun;
+            xrayTun = tun;
+            runningXray = launch;
+        }
+        if (old != tun)
+            closeQuietly(old);
+    }
+
+    /** Lets the session's interface go; after {@link TurnBackend#wgXrayStop}. Idempotent. */
+    private void dropXrayTun() {
+        final ParcelFileDescriptor old;
+        synchronized (xrayLock) {
+            old = xrayTun;
+            xrayTun = null;
+            runningXray = null;
+        }
+        closeQuietly(old);
+    }
+
+    private static void closeQuietly(@Nullable final ParcelFileDescriptor fd) {
+        if (fd == null)
+            return;
+        try {
+            fd.close();
+        } catch (final IOException ignored) {
+        }
+    }
+
+    /** A tunnel of either kind is up: a WireGuard handle, or the Xray instance. */
+    private boolean isTunnelUp() {
+        return currentTunnelHandle != -1 || currentTunnelIsXray;
     }
 
     public static void setAlwaysOnCallback(final AlwaysOnCallback cb) {
@@ -139,7 +310,11 @@ public final class GoBackend implements Backend {
     @Override
     public Statistics getStatistics(final Tunnel tunnel) {
         final Statistics stats = new Statistics();
-        if (tunnel != currentTunnel || currentTunnelHandle == -1)
+        if (tunnel != currentTunnel)
+            return stats;
+        if (currentTunnelIsXray)
+            return xrayStatistics(stats, currentConfig);
+        if (currentTunnelHandle == -1)
             return stats;
         final String config = wgGetConfig(currentTunnelHandle);
         if (config == null)
@@ -171,6 +346,36 @@ public final class GoBackend implements Backend {
             }
         }
         if (key != null) stats.add(key, rx, tx, latestHandshakeMSec);
+        return stats;
+    }
+
+    /**
+     * An Xray tunnel's statistics: one entry under the first peer key of the
+     * tunnel's WireGuard config, because the screen, TunnelStateTracker and the
+     * handshake watchdog all read the tunnel through its peers. See
+     * {@link XrayStatistics} for why the handshake is synthetic. No peer or no
+     * status leaves the statistics empty, which reads as "no handshake".
+     */
+    private static Statistics xrayStatistics(final Statistics stats, @Nullable final Config config) {
+        if (config == null || config.getPeers().isEmpty())
+            return stats;
+        final String status = TurnBackend.wgXrayStatus();
+        if (status == null)
+            return stats;
+        final boolean running;
+        final long up, down;
+        try {
+            final JSONObject json = new JSONObject(status);
+            running = json.optBoolean("running", false);
+            up = json.optLong("up_bytes", 0);
+            down = json.optLong("down_bytes", 0);
+        } catch (final JSONException e) {
+            Log.w(TAG, "Unreadable Xray status");
+            return stats;
+        }
+        final Statistics.PeerStats peer = XrayStatistics.peerStats(running, up, down, System.currentTimeMillis());
+        stats.add(config.getPeers().get(0).getPublicKey(), peer.rxBytes(), peer.txBytes(),
+                peer.latestHandshakeEpochMillis());
         return stats;
     }
 
@@ -241,8 +446,16 @@ public final class GoBackend implements Backend {
             }
             service.setOwner(this);
 
-            if (currentTunnelHandle != -1) {
+            if (isTunnelUp()) {
                 Log.w(TAG, "Tunnel already up");
+                return;
+            }
+
+            // Read once: TunnelManager may re-arm it from another thread.
+            final XrayLaunch xray = armedXray;
+            if (xray != null) {
+                bringUpXray(service, tunnel, config, xray);
+                tunnel.onStateChange(state);
                 return;
             }
 
@@ -266,38 +479,7 @@ public final class GoBackend implements Backend {
             final String goConfig = config.toWgUserspaceString();
             final VpnService.Builder builder = service.getBuilder();
             builder.setSession(tunnel.getName());
-
-            // Keep our own app on the tunnel regardless of split-tunnel settings, so
-            // config refresh reaches the server even when it's DPI-blocked off-VPN.
-            final String selfPackage = context.getPackageName();
-            if (!config.getInterface().getIncludedApplications().isEmpty()) {
-                // Inverted exclude: keep netd/system in VPN to prevent DNS leaks.
-                final Set<String> included = new HashSet<>(config.getInterface().getIncludedApplications());
-                final List<ApplicationInfo> allApps = context.getPackageManager().getInstalledApplications(0);
-                for (final ApplicationInfo app : allApps) {
-                    if (!included.contains(app.packageName) && !app.packageName.equals(selfPackage)) {
-                        try {
-                            builder.addDisallowedApplication(app.packageName);
-                        } catch (final Exception e) {
-                            Log.d(TAG, "Skip addDisallowedApplication for " + app.packageName + ": " + e);
-                        }
-                    }
-                }
-            } else {
-                for (final String excludedApplication : config.getInterface().getExcludedApplications()) {
-                    if (excludedApplication.equals(selfPackage))
-                        continue;
-                    try {
-                        builder.addDisallowedApplication(excludedApplication);
-                    } catch (final PackageManager.NameNotFoundException e) {
-                        // The user uninstalled an app they had excluded. Skip it instead of
-                        // failing the whole tunnel: a package that isn't installed can't send
-                        // traffic anyway, and keeping it in the config means the exclusion
-                        // comes back by itself if the app is ever reinstalled.
-                        Log.d(TAG, "Skip addDisallowedApplication for " + excludedApplication + ": " + e);
-                    }
-                }
-            }
+            applyApplicationRules(builder, config);
             for (final InetNetwork addr : config.getInterface().getAddresses())
                 builder.addAddress(addr.getAddress(), addr.getMask());
             for (final InetAddress addr : config.getInterface().getDnsServers())
@@ -350,26 +532,200 @@ public final class GoBackend implements Backend {
 
             currentTunnel = tunnel;
             currentConfig = config;
+            // onCreate took it already; this is for a service that outlived a
+            // VLESS session (a stop and a quick connect before onDestroy),
+            // which let it go. Idempotent.
+            service.acquireWakeLock("WireGuard session");
 
             service.protect(wgGetSocketV4(currentTunnelHandle));
             service.protect(wgGetSocketV6(currentTunnelHandle));
             service.updateNotification(tunnel.getName());
         } else {
-            if (currentTunnelHandle == -1) {
+            if (!isTunnelUp()) {
                 Log.w(TAG, "Tunnel already down");
                 return;
             }
-            int handleToClose = currentTunnelHandle;
-            currentTunnel = null;
-            currentTunnelHandle = -1;
-            currentConfig = null;
-            wgTurnOff(handleToClose);
+            if (currentTunnelIsXray) {
+                currentTunnel = null;
+                currentConfig = null;
+                currentTunnelIsXray = false;
+                TurnBackend.wgXrayStop();
+                dropXrayTun();
+            } else {
+                int handleToClose = currentTunnelHandle;
+                currentTunnel = null;
+                currentTunnelHandle = -1;
+                currentConfig = null;
+                wgTurnOff(handleToClose);
+            }
             try {
                 final VpnService svc = vpnServiceRef.get().get(0, TimeUnit.NANOSECONDS);
                 svc.stopSelf();
             } catch (final TimeoutException ignored) { }
         }
         tunnel.onStateChange(state);
+    }
+
+    /**
+     * Which apps the VPN carries, from the config's include/exclude lists. Shared
+     * by the WireGuard and the Xray interface: a VLESS session keeps the same
+     * split tunnel the user's WireGuard session has.
+     */
+    private void applyApplicationRules(final android.net.VpnService.Builder builder, final Config config) {
+        // Keep our own app on the tunnel regardless of split-tunnel settings, so
+        // config refresh reaches the server even when it's DPI-blocked off-VPN.
+        final String selfPackage = context.getPackageName();
+        if (!config.getInterface().getIncludedApplications().isEmpty()) {
+            // Inverted exclude: keep netd/system in VPN to prevent DNS leaks.
+            final Set<String> included = new HashSet<>(config.getInterface().getIncludedApplications());
+            final List<ApplicationInfo> allApps = context.getPackageManager().getInstalledApplications(0);
+            for (final ApplicationInfo app : allApps) {
+                if (!included.contains(app.packageName) && !app.packageName.equals(selfPackage)) {
+                    try {
+                        builder.addDisallowedApplication(app.packageName);
+                    } catch (final Exception e) {
+                        Log.d(TAG, "Skip addDisallowedApplication for " + app.packageName + ": " + e);
+                    }
+                }
+            }
+        } else {
+            for (final String excludedApplication : config.getInterface().getExcludedApplications()) {
+                if (excludedApplication.equals(selfPackage))
+                    continue;
+                try {
+                    builder.addDisallowedApplication(excludedApplication);
+                } catch (final PackageManager.NameNotFoundException e) {
+                    // The user uninstalled an app they had excluded. Skip it instead of
+                    // failing the whole tunnel: a package that isn't installed can't send
+                    // traffic anyway, and keeping it in the config means the exclusion
+                    // comes back by itself if the app is ever reinstalled.
+                    Log.d(TAG, "Skip addDisallowedApplication for " + excludedApplication + ": " + e);
+                }
+            }
+        }
+    }
+
+    /**
+     * Brings {@code tunnel} up on Xray-core (VLESS, see {@link XrayLaunch}).
+     * The service is started and owned already. Not WireGuard's path: no
+     * endpoint to resolve, no handle, no WireGuard sockets to protect — Xray
+     * protects its own through the registration with native, which is why that
+     * is awaited before the interface is built.
+     */
+    /**
+     * Leaves {@code routes} ({@code addr/len}) out of the TUN, as the Happ
+     * client leaves out its routing profile's DirectIp addresses
+     * (HappVpnService, Android 13+ only, as here: excludeRoute is API 33).
+     * Returns how many were taken. The addresses are the provider's data: the
+     * log gets counts only.
+     */
+    private static int excludeRoutes(final VpnService.Builder builder, final List<String> routes) {
+        if (routes.isEmpty())
+            return 0;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            Log.i(TAG, "Xray tunnel: " + routes.size() + " route(s) not left out: Android 13 or later needed");
+            return 0;
+        }
+        int taken = 0;
+        for (final String route : routes) {
+            final int slash = route.lastIndexOf('/');
+            try {
+                final InetAddress address = InetAddress.getByName(route.substring(0, slash));
+                builder.excludeRoute(new IpPrefix(address, Integer.parseInt(route.substring(slash + 1))));
+                ++taken;
+            } catch (final Exception e) {
+                Log.w(TAG, "Xray tunnel: a route was not left out: " + e.getClass().getSimpleName());
+            }
+        }
+        return taken;
+    }
+
+    private void bringUpXray(final VpnService service, final Tunnel tunnel, final Config config,
+                             final XrayLaunch xray) throws Exception {
+        // Xray dials its server the moment it starts; a socket that is not
+        // protected by then loops back into our own TUN.
+        if (!TurnBackend.waitForVpnServiceRegistered(2000)) {
+            Log.e(TAG, "Xray: the VPN service is not registered with native; not starting");
+            throw new BackendException(Reason.UNABLE_TO_START_VPN);
+        }
+        final ParcelFileDescriptor tun = establishXrayTun(service, tunnel, config, xray);
+        final int rc;
+        try {
+            // An instance left behind (a service that died under it) would
+            // answer -2 and keep the old TUN: stop it first. Idempotent.
+            TurnBackend.wgXrayStop();
+            rc = startXrayOn(tun, xray);
+        } catch (final Exception e) {
+            closeQuietly(tun);
+            throw e;
+        }
+        if (rc != TurnBackend.XRAY_OK) {
+            closeQuietly(tun);
+            Log.e(TAG, "Xray did not start: " + rc);
+            throw new BackendException(Reason.GO_ACTIVATION_ERROR_CODE, rc);
+        }
+        // Kept for switchXray; Xray runs on its own duplicate.
+        keepXrayTun(tun, xray);
+        currentTunnel = tunnel;
+        currentConfig = config;
+        currentTunnelIsXray = true;
+        // The wakelock is for WireGuard over TURN, whose keepalive grid must
+        // fire between packets. Xray has no grid: it sends when an app does,
+        // and an incoming packet wakes the CPU on its own, so holding the CPU
+        // up only kept the phone from sleeping (2026-11-12, an idle TURN
+        // night on LTE: the SoC slept 17 min of 9 h 47). Happ 4.14 and
+        // sing-box's own Android client hold none for the same core
+        // (2026-12-12).
+        service.releaseWakeLock("VLESS session");
+        service.updateNotification(tunnel.getName());
+    }
+
+    /**
+     * Starts Xray with {@code xray} on {@code tun}. Each attempt hands native a
+     * duplicate, which native owns from then on and closes whatever it
+     * returns: the retry without the routing profile (XrayLaunch#start) and a
+     * later server switch need the interface still open. Returns the last
+     * attempt's XRAY_* code.
+     */
+    private static int startXrayOn(final ParcelFileDescriptor tun, final XrayLaunch xray) throws Exception {
+        return xray.start((xrayConfig, fallback) -> {
+            if (fallback)
+                Log.w(TAG, "Xray: the config with the routing profile is not runnable; starting without the profile");
+            try (final ParcelFileDescriptor copy = tun.dup()) {
+                return TurnBackend.wgXrayStart(copy.detachFd(), xrayConfig, xray.getStartOptions());
+            }
+        });
+    }
+
+    /** Builds the interface a VLESS session runs on; the caller owns the result. */
+    private ParcelFileDescriptor establishXrayTun(final VpnService service, final Tunnel tunnel, final Config config,
+                                                  final XrayLaunch xray) throws BackendException {
+        final VpnService.Builder builder = service.getBuilder();
+        builder.setSession(tunnel.getName());
+        applyApplicationRules(builder, config);
+        builder.addAddress(XRAY_ADDRESS_V4, XRAY_PREFIX_V4);
+        builder.addRoute("0.0.0.0", 0);
+        builder.addDnsServer(xray.getDnsServer());
+        // Without an IPv6 address and route Android blocks IPv6 for the apps
+        // inside the VPN (no allowFamily here): nothing leaks past Xray on v6.
+        if (xray.isIpv6()) {
+            builder.addAddress(XRAY_ADDRESS_V6, XRAY_PREFIX_V6);
+            builder.addRoute("::", 0);
+        }
+        builder.setMtu(xray.getMtu());
+        final int excluded = excludeRoutes(builder, xray.getExcludedRoutes());
+        Log.i(TAG, "Xray tunnel: MTU " + xray.getMtu() + ", DNS " + xray.getDnsServer()
+                + ", IPv6 " + (xray.isIpv6() ? "routed" : "blocked")
+                + ", routes left out " + excluded + "/" + xray.getExcludedRoutes().size());
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+            builder.setMetered(false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
+            service.setUnderlyingNetworks(null);
+        builder.setBlocking(true);
+        final ParcelFileDescriptor tun = builder.establish();
+        if (tun == null)
+            throw new BackendException(Reason.TUN_CREATION_ERROR);
+        return tun;
     }
 
     public interface AlwaysOnCallback {
@@ -465,19 +821,21 @@ public final class GoBackend implements Backend {
             if (nm != null) nm.notify(VPN_NOTIFICATION_ID, buildNotification(tunnelName));
         }
 
-        private void acquireWakeLock() {
+        /** Holds the CPU awake while the service runs; the reason is for the log. Idempotent. */
+        void acquireWakeLock(final String reason) {
             if (wakeLock != null && wakeLock.isHeld()) return;
             final PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "wgkeybot:vpn_cpu");
             wakeLock.setReferenceCounted(false);
             wakeLock.acquire();
-            Log.d(TAG, "WakeLock acquired");
+            Log.i(TAG, "WakeLock acquired: " + reason);
         }
 
-        private void releaseWakeLock() {
+        /** Lets the CPU sleep; the reason is for the log. Idempotent. */
+        void releaseWakeLock(final String reason) {
             if (wakeLock != null && wakeLock.isHeld()) {
                 wakeLock.release();
-                Log.d(TAG, "WakeLock released");
+                Log.i(TAG, "WakeLock released: " + reason);
             }
             wakeLock = null;
         }
@@ -508,7 +866,9 @@ public final class GoBackend implements Backend {
             // без этого TurnProxyManager.waitForVpnServiceRegistered() всегда таймаутится
             TurnBackend.onVpnServiceCreated(this);
 
-            acquireWakeLock();
+            // From the start: the TURN proxy runs on this service before
+            // WireGuard is up. A VLESS session lets it go (bringUpXray).
+            acquireWakeLock("VPN service started");
 
             super.onCreate();
         }
@@ -539,13 +899,20 @@ public final class GoBackend implements Backend {
             // loopback port. Idempotent: a normal in-app disconnect already
             // stopped it via TurnProxyManager, so this is a no-op there.
             TurnBackend.wgTurnProxyStop();
+            // A VLESS session's Xray instance reads a TUN this service owned, so it
+            // goes with the service; before the JNI reset below, for the reason
+            // given there — its sockets are protected through the same callbacks.
+            if (owner != null && owner.currentTunnelIsXray)
+                TurnBackend.wgXrayStop();
+            if (owner != null)
+                owner.dropXrayTun();
             // Keep protect()/bindSocket() available until native workers have
             // cancelled and drained; clearing JNI first pulls those callbacks out
             // from under reconnect/dial goroutines that are still unwinding.
             TurnBackend.onVpnServiceCreated(null);
             Log.d(TAG, "VpnService.onDestroy()");
             stopForeground(STOP_FOREGROUND_REMOVE);
-            releaseWakeLock();
+            releaseWakeLock("VPN service stopped");
             if (owner != null) {
                 final Tunnel tunnel = owner.currentTunnel;
                 if (tunnel != null) {
@@ -553,6 +920,7 @@ public final class GoBackend implements Backend {
                         wgTurnOff(owner.currentTunnelHandle);
                     owner.currentTunnel = null;
                     owner.currentTunnelHandle = -1;
+                    owner.currentTunnelIsXray = false;
                     owner.currentConfig = null;
                     tunnel.onStateChange(State.DOWN);
                 }

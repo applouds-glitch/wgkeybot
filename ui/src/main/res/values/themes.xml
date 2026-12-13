@@ -211,6 +211,18 @@
         <item name="iconGravity">textStart</item>
     </style>
 
+    <!-- The two lines of a segment of the main screen's two-way choice
+         (view_wgk_protocol_switch): the name, and what it is in a few words. -->
+    <style name="TextAppearance.WGKeyBot.SegmentTitle" parent="TextAppearance.WGKeyBot.SettingTitle">
+        <item name="fontFamily">sans-serif-medium</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@color/wgk_segment_text</item>
+    </style>
+
+    <style name="TextAppearance.WGKeyBot.SegmentDetail" parent="TextAppearance.WGKeyBot.SupportingText">
+        <item name="android:textSize">11sp</item>
+    </style>
+
     <style name="ThemeOverlay.WGKeyBot.InstrumentSheet" parent="WireGuardTheme.BottomSheetDialog">
         <item name="bottomSheetStyle">@style/Widget.WGKeyBot.InstrumentSheet</item>
     </style>

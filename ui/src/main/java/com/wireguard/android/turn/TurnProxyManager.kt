@@ -274,6 +274,11 @@ class TurnProxyManager(private val context: Context) {
         } catch (e: TurnStartFatal) {
             endSession()
             Rebuild.Fatal(e.code, e.message.orEmpty())
+        } catch (e: LocalPortBusy) {
+            // The old listener is ours and was stopped first, so another app took
+            // the port meanwhile; it may let go. The watchdog's next step decides.
+            Log.w(TAG, "TURN rebuild did not start — the local port is taken by another app")
+            Rebuild.Done
         } catch (e: TurnVkUnreachable) {
             // Under a tunnel that is up the network may well come back; the
             // watchdog's next step decides, as for any start that did not work.
@@ -586,6 +591,16 @@ class TurnProxyManager(private val context: Context) {
                         throw TurnVkUnreachable(msg)
                     }
 
+                    if (ret == START_LOCAL_PORT_BUSY) {
+                        // Another app holds WireGuard's local port: no stream count,
+                        // transport or credential gets past that, and the relays were
+                        // never asked, so nothing is booked toward the DNS mode.
+                        val msg = context.getString(R.string.wgk_local_port_busy, settings.localPort)
+                        Log.e(TAG, "TURN: local port $listenAddr is taken — not retrying other stream counts")
+                        appendLogLine(tunnelName, "Local port $listenAddr is taken by another app — not retrying other stream counts")
+                        throw LocalPortBusy(msg)
+                    }
+
                     if (ret == START_SERVER_SILENT) {
                         // The relays answered and the server behind them did not
                         // (peer_silence.go): no stream count reaches it. berlin2,
@@ -688,6 +703,12 @@ class TurnProxyManager(private val context: Context) {
                     .put("wrap_key", settings.wrapKey)
                     .put("transport", "auto")
                 val ret = TurnBackend.wgDnsTransportStart(config.toString())
+                if (ret == TurnBackend.DNS_TRANSPORT_LISTEN) {
+                    val msg = "DNS mode did not start: local port 127.0.0.1:${settings.localPort} is taken by another app"
+                    Log.e(TAG, msg)
+                    appendLogLine(tunnelName, msg)
+                    throw LocalPortBusy(context.getString(R.string.wgk_local_port_busy, settings.localPort))
+                }
                 if (ret != TurnBackend.DNS_TRANSPORT_OK) {
                     val msg = "DNS mode did not start (error $ret)"
                     Log.e(TAG, msg)
@@ -927,6 +948,12 @@ class TurnProxyManager(private val context: Context) {
          * the bot may have moved the user to another server ([ServerSilent]).
          */
         const val START_SERVER_SILENT = -11
+
+        /**
+         * wgTurnProxyStart: WireGuard's local port could not be bound — another app
+         * holds it (start_outcome.go). VK was never asked; [LocalPortBusy].
+         */
+        const val START_LOCAL_PORT_BUSY = -12
     }
 }
 
@@ -950,6 +977,14 @@ class TurnStartFatal(
  * network can succeed. The message is the user-facing text.
  */
 class TurnVkUnreachable(message: String) : Exception(message)
+
+/**
+ * WireGuard's local port (127.0.0.1, [TurnSettings.localPort]) is taken by another
+ * app, most likely another VPN client whose proxy kept it after its VPN was taken
+ * away. Says nothing about the network, VK or the server: not a reason to offer
+ * the DNS mode, which binds the same port. The message is the user-facing text.
+ */
+class LocalPortBusy(message: String) : Exception(message)
 
 /**
  * The DNS mode ([ConnectionMode.Mode.DNS]) could not connect. The message is

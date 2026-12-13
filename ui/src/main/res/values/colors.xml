@@ -3,11 +3,11 @@
   ~ SPDX-License-Identifier: Apache-2.0
   -->
 <resources>
-    <color name="seed">#2F5DA8</color>
-    <color name="md_theme_light_primary">#2F5DA8</color>
+    <color name="seed">#0C639E</color>
+    <color name="md_theme_light_primary">#0C639E</color>
     <color name="md_theme_light_onPrimary">#FFFFFF</color>
-    <color name="md_theme_light_primaryContainer">#DEE8FA</color>
-    <color name="md_theme_light_onPrimaryContainer">#18345E</color>
+    <color name="md_theme_light_primaryContainer">#C9E6FA</color>
+    <color name="md_theme_light_onPrimaryContainer">#0B355A</color>
     <color name="md_theme_light_secondary">#586170</color>
     <color name="md_theme_light_onSecondary">#FFFFFF</color>
     <color name="md_theme_light_secondaryContainer">#E5E8EE</color>
@@ -26,30 +26,39 @@
          on the grey field looked switched off. The same values as the iOS app
          (2026-10-29, WGKTheme.swift there); the containers below have no iOS
          counterpart and follow the same hue. Accents and the dark theme are
-         unchanged. -->
-    <color name="md_theme_light_background">#F2F3F5</color>
-    <color name="md_theme_light_onBackground">#1D2024</color>
-    <color name="md_theme_light_surface">#F2F3F5</color>
+         unchanged.
+         2026-12-12, the user: "not simply white", then "more saturated", then
+         "take the colours from the icon". The light theme is now the launcher
+         icon's palette (ic_launcher: a sky-blue robot with a gold key on navy
+         #142D4E): the page and the cards are tints of the robot's sky blue
+         (hue ~207°), the ink is the icon's navy itself, the primary is the
+         robot's blue taken down until it reads as text (≥4.5:1 on the page),
+         and the key in the ring is gold (wgk_key_*). No pure #FFFFFF surface
+         is left; this parts with the iOS values. The dark theme keeps its
+         palette, but for the key. -->
+    <color name="md_theme_light_background">#D9E8F5</color>
+    <color name="md_theme_light_onBackground">#142D4E</color>
+    <color name="md_theme_light_surface">#D9E8F5</color>
     <!-- Neutral Material surfaces keep large areas quiet; primary is reserved
          for actions and selection. Cards use surfaceContainerLowest. -->
-    <color name="md_theme_light_surfaceBright">#FCFCFD</color>
-    <color name="md_theme_light_surfaceDim">#DADCE0</color>
-    <color name="md_theme_light_surfaceContainerLowest">#FFFFFF</color>
-    <color name="md_theme_light_surfaceContainerLow">#ECEEF1</color>
-    <color name="md_theme_light_surfaceContainer">#E6E8EC</color>
-    <color name="md_theme_light_surfaceContainerHigh">#E0E3E8</color>
-    <color name="md_theme_light_surfaceContainerHighest">#DADDE3</color>
-    <color name="md_theme_light_onSurface">#1D2024</color>
-    <color name="md_theme_light_surfaceVariant">#DADDE3</color>
-    <color name="md_theme_light_onSurfaceVariant">#5C6370</color>
-    <!-- Also the captions of stages not yet reached: ≥4.5:1 on a white card. -->
-    <color name="md_theme_light_outline">#6E7581</color>
-    <color name="md_theme_light_inverseOnSurface">#F2F0F4</color>
-    <color name="md_theme_light_inverseSurface">#303033</color>
-    <color name="md_theme_light_inversePrimary">#A8C8F0</color>
+    <color name="md_theme_light_surfaceBright">#F3F9FE</color>
+    <color name="md_theme_light_surfaceDim">#B8CEE3</color>
+    <color name="md_theme_light_surfaceContainerLowest">#EDF5FC</color>
+    <color name="md_theme_light_surfaceContainerLow">#D0E2F2</color>
+    <color name="md_theme_light_surfaceContainer">#C6DBEE</color>
+    <color name="md_theme_light_surfaceContainerHigh">#BDD4EA</color>
+    <color name="md_theme_light_surfaceContainerHighest">#B4CDE5</color>
+    <color name="md_theme_light_onSurface">#142D4E</color>
+    <color name="md_theme_light_surfaceVariant">#BDD4EA</color>
+    <color name="md_theme_light_onSurfaceVariant">#425D7B</color>
+    <!-- Also the captions of stages not yet reached: ≥4.5:1 on a card. -->
+    <color name="md_theme_light_outline">#4C6988</color>
+    <color name="md_theme_light_inverseOnSurface">#E6F1FA</color>
+    <color name="md_theme_light_inverseSurface">#142D4E</color>
+    <color name="md_theme_light_inversePrimary">#8CCDF4</color>
     <color name="md_theme_light_shadow">#000000</color>
-    <color name="md_theme_light_surfaceTint">#2F5DA8</color>
-    <color name="md_theme_light_outlineVariant">#D5D9E0</color>
+    <color name="md_theme_light_surfaceTint">#0C639E</color>
+    <color name="md_theme_light_outlineVariant">#A9C3DC</color>
     <color name="md_theme_light_scrim">#000000</color>
     <color name="md_theme_dark_primary">#A4C9FE</color>
     <color name="md_theme_dark_onPrimary">#0A305A</color>
@@ -96,7 +105,8 @@
     <!-- WGKeyBot Connect screen — light palette -->
     <color name="wgk_primary">@color/md_theme_light_primary</color>
     <color name="wgk_on_primary">@color/md_theme_light_onPrimary</color>
-    <color name="wgk_success">#FF237A57</color>
+    <!-- A step darker than #237A57 (2026-12-12): ≥4.5:1 on the tinted page too. -->
+    <color name="wgk_success">#FF1D6C4C</color>
     <color name="wgk_on_success">#FFFFFFFF</color>
     <color name="wgk_background">@color/md_theme_light_background</color>
     <color name="wgk_surface">@color/md_theme_light_surface</color>
@@ -108,10 +118,10 @@
     <color name="wgk_surface_container_high">@color/md_theme_light_surfaceContainerHigh</color>
     <color name="wgk_outline">@color/md_theme_light_outline</color>
     <color name="wgk_outline_variant">@color/md_theme_light_outlineVariant</color>
-    <color name="wgk_primary_12">#1F2F5DA8</color>
+    <color name="wgk_primary_12">#1F0C639E</color>
     <!-- The TV focus halo: wgk_primary at 18% (wgk_tv_focus_bg). -->
-    <color name="wgk_primary_18">#2E2F5DA8</color>
-    <color name="wgk_primary_30">#4D2F5DA8</color>
+    <color name="wgk_primary_18">#2E0C639E</color>
+    <color name="wgk_primary_30">#4D0C639E</color>
     <color name="wgk_warning">#8A4F00</color>
     <color name="wgk_error">@color/md_theme_light_error</color>
 
@@ -119,17 +129,28 @@
     <color name="wgk_top_bar">@color/wgk_background</color>
 
     <!-- Faint build stamp beside the wordmark; dark value lives in values-night. -->
-    <color name="wgk_version_stamp">#FFC7D0DC</color>
+    <color name="wgk_version_stamp">#FF9DB6CF</color>
 
     <color name="wgk_card_surface">@color/md_theme_light_surfaceContainerLowest</color>
     <!-- Card hairlines, independent of input and button borders. -->
-    <color name="wgk_card_outline">#FFE1E3E8</color>
+    <color name="wgk_card_outline">#FFBAD1E7</color>
+    <!-- The two-way choice on the main screen (view_wgk_protocol_switch): a
+         track a step under the page and a thumb that is a card. -->
+    <color name="wgk_segment_track">@color/md_theme_light_surfaceContainer</color>
+    <color name="wgk_segment_thumb">@color/wgk_card_surface</color>
+    <color name="wgk_segment_thumb_outline">@color/wgk_outline_variant</color>
+    <!-- The key in its ring (first-run screen, the settings summary): the gold
+         key of the launcher icon. A gold plate with a navy key here, the
+         reverse in the dark theme. -->
+    <color name="wgk_key_tile">#FFF4BE3B</color>
+    <color name="wgk_key_tile_outline">#FFDCA41F</color>
+    <color name="wgk_key_glyph">#FF142D4E</color>
     <color name="wgk_footer_surface">@color/wgk_card_surface</color>
     <color name="wgk_info_surface">@color/wgk_card_surface</color>
-    <!-- At rest (and on Failed) the disc is white with a primary glyph and the
+    <!-- At rest (and on Failed) the disc is the cards' surface with a primary glyph and the
          cards' hairline outline, as on iOS (2026-10-29): the former grey disc on
          the grey field read as a switched-off button. -->
-    <color name="wgk_connect_idle_container">#FFFFFFFF</color>
+    <color name="wgk_connect_idle_container">@color/wgk_card_surface</color>
     <color name="wgk_connect_idle_content">@color/wgk_primary</color>
     <color name="wgk_connect_idle_outline">@color/wgk_card_outline</color>
     <color name="wgk_connect_busy_content">@color/wgk_on_primary</color>
@@ -138,14 +159,14 @@
     <color name="wgk_text_field_surface">@android:color/transparent</color>
 
     <!-- Decorative separation is softer than input and focus outlines. -->
-    <color name="wgk_divider">#E6E8EC</color>
+    <color name="wgk_divider">#CADDEE</color>
     <color name="wgk_icon_tile">@android:color/transparent</color>
     <color name="wgk_leading_icon">@color/wgk_on_surface_variant</color>
     <!-- The neutral stroke hue, softened progressively for the light field.
          These alphas multiply the shared 42/28/18% inner-to-outer view opacity. -->
-    <color name="wgk_halo_inner">#B3C9CED6</color>
-    <color name="wgk_halo_mid">#80C9CED6</color>
-    <color name="wgk_halo_outer">#4DC9CED6</color>
+    <color name="wgk_halo_inner">#B39CBAD7</color>
+    <color name="wgk_halo_mid">#809CBAD7</color>
+    <color name="wgk_halo_outer">#4D9CBAD7</color>
 
     <!-- Opaque widget surfaces retain contrast on any launcher wallpaper. -->
     <color name="widget_bg">@color/wgk_surface</color>

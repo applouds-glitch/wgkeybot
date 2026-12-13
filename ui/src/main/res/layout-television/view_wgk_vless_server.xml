@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  ~ Android TV variant of the VLESS server row (2026-12-12): a row of the D-pad
+  ~ list under the protocol switch, shown while VLESS is the chosen way
+  ~ (TunnelListFragment.renderProtocol). IDs and view types match
+  ~ layout/view_wgk_vless_server.xml (same binding class). OK opens the server
+  ~ dialog, as a tap does on the phone. No routing line under the title
+  ~ (2026-12-13). Its up, down and right
+  ~ are the fragment's (linkTvFocus): the include's id replaces this row's.
+  -->
+<layout xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <LinearLayout
+        android:id="@+id/wgk_vless_server_row"
+        style="@style/Widget.WGKeyBot.Tv.Row"
+        android:baselineAligned="false"
+        android:nextFocusLeft="@id/wgk_connect_btn"
+        android:visibility="gone">
+
+        <ImageView
+            style="@style/Widget.WGKeyBot.Tv.RowIcon"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_dns" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/wgk_tv_row_inner_gap"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:text="@string/wgk_vless_server_label"
+                android:textColor="@color/wgk_on_surface"
+                android:textSize="@dimen/wgk_tv_text_row_title" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/wgk_vless_server_value"
+            style="@style/Widget.WGKeyBot.Tv.RowValue"
+            android:maxWidth="@dimen/wgk_tv_row_value_max"
+            android:text="@string/wgk_vless_server_unknown" />
+
+        <ImageView
+            style="@style/Widget.WGKeyBot.Tv.RowChevron"
+            android:contentDescription="@null" />
+    </LinearLayout>
+</layout>

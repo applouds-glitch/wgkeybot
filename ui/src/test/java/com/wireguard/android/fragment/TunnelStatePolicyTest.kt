@@ -21,7 +21,8 @@ class TunnelStatePolicyTest {
         readyStreams: Int = 10,
         pollingStartedMs: Long = started,
         silentSeconds: Int = 0,
-    ) = TunnelStatePolicy.derive(now, pollingStartedMs, lastHandshakeMs, firstHandshakeSeenMs, hasNetwork, readyStreams, silentSeconds)
+        witness: TunnelStatePolicy.Witness = TunnelStatePolicy.Witness.HANDSHAKE,
+    ) = TunnelStatePolicy.derive(now, pollingStartedMs, lastHandshakeMs, firstHandshakeSeenMs, hasNetwork, readyStreams, silentSeconds, witness)
 
     /**
      * The dark spells of 18.10: Android kept the network up for two minutes while
@@ -96,5 +97,39 @@ class TunnelStatePolicyTest {
         assertEquals(TunnelState.Handshake, derive(firstHandshakeSeenMs = 0))
         assertEquals(TunnelState.Handshake, derive(firstHandshakeSeenMs = now - 4_000L))
         assertEquals(TunnelState.Connected, derive(firstHandshakeSeenMs = now - 5_000L))
+    }
+
+    /**
+     * 2026-12-11: a VLESS connect's probe had passed, and the screen still said
+     * "Handshake…" for 4–5 s, the WireGuard stage timed from Xray's start. The
+     * probe is the proof: Connected at the first poll after it, whenever the
+     * synthetic handshake was first seen.
+     */
+    @Test
+    fun `a VLESS session is connected as soon as its probe passed`() {
+        val passed = TunnelStatePolicy.Witness.PROBE_PASSED
+        assertEquals(TunnelState.Connected, derive(firstHandshakeSeenMs = 0, lastHandshakeMs = now, readyStreams = -1, silentSeconds = -1, witness = passed))
+        assertEquals(TunnelState.Connected, derive(firstHandshakeSeenMs = now - 1_000L, lastHandshakeMs = now, readyStreams = -1, silentSeconds = -1, witness = passed))
+        // Xray not running: no handshake at all, as before.
+        assertEquals(TunnelState.Connecting, derive(lastHandshakeMs = 0, firstHandshakeSeenMs = 0, pollingStartedMs = now - 5_000L, witness = passed))
+        assertEquals(TunnelState.Failed, derive(lastHandshakeMs = 0, firstHandshakeSeenMs = 0, pollingStartedMs = now - 31_000L, witness = passed))
+        // No network is still said first.
+        assertEquals(TunnelState.WaitingForNetwork, derive(hasNetwork = false, readyStreams = -1, silentSeconds = -1, witness = passed))
+    }
+
+    /** Before the probe passed the synthetic handshake proves nothing: "Handshake…", however long the probe takes. */
+    @Test
+    fun `a VLESS session waits for its probe, not for a timer`() {
+        val pending = TunnelStatePolicy.Witness.PROBE_PENDING
+        assertEquals(TunnelState.Handshake, derive(firstHandshakeSeenMs = 0, lastHandshakeMs = now, readyStreams = -1, silentSeconds = -1, witness = pending))
+        assertEquals(TunnelState.Handshake, derive(firstHandshakeSeenMs = now - 15_000L, lastHandshakeMs = now, readyStreams = -1, silentSeconds = -1, witness = pending))
+    }
+
+    /** The WireGuard path keeps its timed stage: the default witness is the handshake. */
+    @Test
+    fun `the handshake witness is the stage as it was`() {
+        val hs = TunnelStatePolicy.Witness.HANDSHAKE
+        assertEquals(TunnelState.Handshake, derive(firstHandshakeSeenMs = now - 4_000L, witness = hs))
+        assertEquals(TunnelState.Connected, derive(firstHandshakeSeenMs = now - 5_000L, witness = hs))
     }
 }

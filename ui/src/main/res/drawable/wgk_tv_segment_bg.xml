@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  ~ A segment of the TV protocol switch (layout-television/view_wgk_protocol_switch):
+  ~ wgk_tv_focus_bg's focus look, and a chosen state of its own, since both
+  ~ segments rest side by side and the chosen one must read as chosen while
+  ~ focus is elsewhere: the raised fill with a thin primary outline. The view is
+  ~ the segment plus a halo on every side, as every focusable view on the TV.
+  -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <item android:state_focused="true">
+        <layer-list>
+            <item>
+                <shape android:shape="rectangle">
+                    <corners android:radius="@dimen/wgk_tv_focus_halo_radius" />
+                    <solid android:color="@color/wgk_primary_18" />
+                </shape>
+            </item>
+            <item
+                android:bottom="@dimen/wgk_tv_focus_ring_inset"
+                android:left="@dimen/wgk_tv_focus_ring_inset"
+                android:right="@dimen/wgk_tv_focus_ring_inset"
+                android:top="@dimen/wgk_tv_focus_ring_inset">
+                <shape android:shape="rectangle">
+                    <corners android:radius="@dimen/wgk_tv_focus_ring_radius" />
+                    <solid android:color="@color/wgk_primary" />
+                </shape>
+            </item>
+            <item
+                android:bottom="@dimen/wgk_tv_focus_halo"
+                android:left="@dimen/wgk_tv_focus_halo"
+                android:right="@dimen/wgk_tv_focus_halo"
+                android:top="@dimen/wgk_tv_focus_halo">
+                <shape android:shape="rectangle">
+                    <corners android:radius="@dimen/wgk_tv_row_radius" />
+                    <solid android:color="@color/wgk_surface_container_high" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+    <item android:state_selected="true">
+        <inset android:inset="@dimen/wgk_tv_focus_halo">
+            <shape android:shape="rectangle">
+                <corners android:radius="@dimen/wgk_tv_row_radius" />
+                <solid android:color="@color/wgk_surface_container_high" />
+                <stroke
+                    android:width="@dimen/wgk_tv_keycap_stroke"
+                    android:color="@color/wgk_primary" />
+            </shape>
+        </inset>
+    </item>
+    <item>
+        <inset android:inset="@dimen/wgk_tv_focus_halo">
+            <shape android:shape="rectangle">
+                <corners android:radius="@dimen/wgk_tv_row_radius" />
+                <solid android:color="@color/wgk_surface_container" />
+            </shape>
+        </inset>
+    </item>
+</selector>

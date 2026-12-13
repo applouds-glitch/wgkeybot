@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  ~ Android TV variant of the protocol switch (2026-12-12, the user: "добавь
+  ~ VLESS на тв"): the first entry of the D-pad list on the right of the main
+  ~ screen, two segments side by side in one row's height. IDs and view types
+  ~ match layout/view_wgk_protocol_switch.xml (same binding class), so the
+  ~ fragment's click and selected-state code is the phone's.
+  ~
+  ~ Left and right move between the segments; left from Белые списки goes
+  ~ back to the connect button, as from every row of the list. Up and down are
+  ~ linked by the fragment (TunnelListFragment.linkTvFocus), since the server
+  ~ row below comes and goes with the choice. Each segment is its visible size
+  ~ plus a focus halo on every side, so they overlap by wgk_tv_row_view_overlap.
+  -->
+<layout xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <LinearLayout
+        android:id="@+id/wgk_protocol_segments"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/wgk_tv_row_view_height"
+        android:baselineAligned="false"
+        android:contentDescription="@string/wgk_protocol_cd"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/wgk_protocol_whitelists"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/wgk_tv_segment_bg"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:nextFocusLeft="@id/wgk_connect_btn"
+            android:nextFocusRight="@id/wgk_protocol_vless"
+            android:orientation="vertical"
+            android:paddingStart="@dimen/wgk_tv_row_view_pad_h"
+            android:paddingEnd="@dimen/wgk_tv_row_view_pad_h">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:text="@string/wgk_protocol_whitelists"
+                android:textColor="@color/wgk_segment_text"
+                android:textSize="@dimen/wgk_tv_text_row_title" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/wgk_protocol_whitelists_desc"
+                android:textColor="@color/wgk_on_surface_variant"
+                android:textSize="@dimen/wgk_tv_text_option_desc" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/wgk_protocol_vless"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginStart="@dimen/wgk_tv_row_view_overlap"
+            android:layout_weight="1"
+            android:background="@drawable/wgk_tv_segment_bg"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:nextFocusLeft="@id/wgk_protocol_whitelists"
+            android:nextFocusRight="@id/wgk_protocol_vless"
+            android:orientation="vertical"
+            android:paddingStart="@dimen/wgk_tv_row_view_pad_h"
+            android:paddingEnd="@dimen/wgk_tv_row_view_pad_h">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:text="@string/wgk_protocol_vless"
+                android:textColor="@color/wgk_segment_text"
+                android:textSize="@dimen/wgk_tv_text_row_title" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/wgk_protocol_vless_desc"
+                android:textColor="@color/wgk_on_surface_variant"
+                android:textSize="@dimen/wgk_tv_text_option_desc" />
+        </LinearLayout>
+    </LinearLayout>
+</layout>

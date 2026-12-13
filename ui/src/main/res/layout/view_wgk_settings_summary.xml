@@ -34,7 +34,7 @@
                     android:layout_gravity="center"
                     android:contentDescription="@null"
                     android:src="@drawable/ic_key"
-                    app:tint="@color/wgk_primary" />
+                    app:tint="@color/wgk_key_glyph" />
             </FrameLayout>
 
             <LinearLayout

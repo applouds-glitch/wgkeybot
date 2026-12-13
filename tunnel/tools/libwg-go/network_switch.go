@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"golang.zx2c4.com/wireguard/android/xrayreset"
 )
 
 // Moving to another physical network.
@@ -252,6 +254,11 @@ func noteNetworkState(handle int64, choice int32) {
 		a.stale.Store(a.moved || a.overTCP != transportOverTCP(choice, a.useUDP))
 	}
 	networkSwitch.Unlock()
+
+	// Xray's sockets, bound to the network left, are closed so that it dials
+	// again on the new one (xrayreset, as the iOS client); it keeps its own
+	// record of the last network, with the same rule for a blink.
+	xrayreset.SetNetwork(handle)
 
 	if choiceChanged {
 		turnLog("[NETWORK] relay transport: %s", relayTransportName(choice))

@@ -231,6 +231,7 @@
                             android:visibility="gone" />
                     </LinearLayout>
 
+
                     <!-- The mode, absent for a config that has no mode but the
                          standard one (SRTP: see ConnectionMode.isOffered). The gap to the
                          next section is this one's bottom margin, so it goes with

@@ -172,15 +172,56 @@
                     android:textSize="11sp"
                     android:textStyle="bold" />
 
-                <TextView
-                    android:id="@+id/info_text"
+                <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:lineSpacingMultiplier="1.45"
-                    android:textColor="@color/wgk_on_surface_variant"
-                    android:textSize="12sp"
-                    tools:text="Выбранные приложения пойдут в обход VPN." />
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/info_text"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:lineSpacingMultiplier="1.45"
+                        android:textColor="@color/wgk_on_surface_variant"
+                        android:textSize="12sp"
+                        tools:text="Выбранные приложения пойдут в обход VPN." />
+
+                    <!-- Exclude tab only: the preset of apps that look for a VPN
+                         (VpnSeekingApps) and what excluding them does not hide. -->
+                    <LinearLayout
+                        android:id="@+id/vpn_apps_group"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btn_vpn_apps"
+                            style="?attr/borderlessButtonStyle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="40dp"
+                            android:layout_marginTop="2dp"
+                            android:gravity="start|center_vertical"
+                            android:insetBottom="0dp"
+                            android:insetTop="0dp"
+                            android:minWidth="0dp"
+                            android:paddingEnd="8dp"
+                            android:paddingStart="0dp"
+                            android:text="@string/wgk_split_vpn_apps"
+                            android:textColor="@color/wgk_primary" />
+
+                        <TextView
+                            android:id="@+id/vpn_apps_note"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:lineSpacingMultiplier="1.3"
+                            android:text="@string/wgk_split_vpn_apps_note"
+                            android:textColor="@color/wgk_on_surface_variant"
+                            android:textSize="11sp" />
+
+                    </LinearLayout>
+
+                </LinearLayout>
 
             </LinearLayout>
 

@@ -35,6 +35,17 @@ package com.wireguard.android.turn
  *                (api_override_debug.go), not here
  *  - `icon`    — the launcher icon whatever the date: `newyear` or `standard`.
  *                Read by util.LauncherIcon, not here
+ *  - `xraysub`, `xrayfile`, `xrayidx`, `xrayua`, `xraymtu`, `xraydns`, `xrayv6`,
+ *    `xrayprobe`, `xrayloglevel`, `xrayhwid`, `xrayroute`, `xrayfakedns` — VLESS (Xray-core,
+ *                2026-12-11): `xraysub` (a Happ-style JSON subscription URL) or
+ *                `xrayfile` (its body in a file of the app's files dir) stand in
+ *                for the API's subscription and make VLESS available; VLESS
+ *                itself is chosen on the main screen. The rest tune it (`xrayidx`:
+ *                the server, over the one chosen; `xrayhwid`: the device id sent
+ *                to the panel; `xrayroute=off`: the panel's Happ routing profile
+ *                is not applied, the server's config runs as the panel wrote it;
+ *                `xrayfakedns=on|off`: Xray's fakedns whatever the profile says).
+ *                Read by xray.XrayOverrides, not here
  */
 data class BenchOverrides(
     val extraRelays: String? = null,

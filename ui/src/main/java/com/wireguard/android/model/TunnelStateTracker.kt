@@ -26,13 +26,14 @@ import com.wireguard.android.util.ScreenStateMonitor
 import com.wireguard.android.util.applicationScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 
 /**
@@ -65,6 +66,9 @@ class TunnelStateTracker(private val context: Context) {
      * happened. It is cleared by the next user-initiated connect or disconnect.
      */
     @Volatile private var pendingFailure: TunnelFailure? = null
+
+    /** Cuts the wait between two polls short ([pollNow]). */
+    private val wake = Channel<Unit>(Channel.CONFLATED)
 
     private val tunnelStateCallback = object : Observable.OnPropertyChangedCallback() {
         override fun onPropertyChanged(sender: Observable, propertyId: Int) {
@@ -131,6 +135,16 @@ class TunnelStateTracker(private val context: Context) {
         )
     }
 
+    /**
+     * Polls now instead of at the next tick: something the state is derived
+     * from changed outside the stats — a VLESS connect's probe passed
+     * ([TunnelManager.xrayProven]), and the screen must not wait up to
+     * [POLL_INTERVAL_MS] to say Connected. Nothing when not polling.
+     */
+    fun pollNow() {
+        wake.trySend(Unit)
+    }
+
     fun setConfigLoadedAt(ts: Long) {
         emit(_uiState.value.copy(configLoadedAt = ts))
     }
@@ -168,12 +182,14 @@ class TunnelStateTracker(private val context: Context) {
         pendingFailure = null
         firstHandshakeMs = 0L
         pollingStartedMs = System.currentTimeMillis()
+        // A wake left from an earlier session is not this one's.
+        wake.tryReceive()
 
         pollingJob = applicationScope.launch(Dispatchers.IO) {
             while (isActive) {
                 // Screen off → no UI surface is looking (the widget included, and a
                 // state change while parked is re-rendered by the first poll after
-                // wake). Park instead of a JNI stats call every 2s all night. This
+                // wake). Park instead of a JNI stats call every 3 s all night. This
                 // is display-only: the tunnel, keepalives and the handshake watchdog
                 // are untouched. Resumes (and polls immediately) when the screen
                 // turns on; a tunnel-down while parked cancels this job as usual.
@@ -191,9 +207,18 @@ class TunnelStateTracker(private val context: Context) {
                     val tx = stats.totalTx()
                     val now = System.currentTimeMillis()
                     val turn = Application.getTurnProxyManager()
+                    val manager = Application.getTunnelManager()
+                    val xray = manager.xraySession
                     // Both only for the tunnel the proxy is running for; -1 otherwise,
-                    // and from the proxy itself when it is not running.
-                    val ours = turn.activeTunnel == tunnel.name
+                    // and from the proxy itself when it is not running. Never for the
+                    // VLESS (Xray) session, which has no proxy: its state is the
+                    // synthetic handshake (GoBackend, XrayStatistics) and the probe.
+                    val ours = turn.activeTunnel == tunnel.name && !xray
+                    val witness = when {
+                        !xray -> TunnelStatePolicy.Witness.HANDSHAKE
+                        manager.xrayProven -> TunnelStatePolicy.Witness.PROBE_PASSED
+                        else -> TunnelStatePolicy.Witness.PROBE_PENDING
+                    }
                     val newState = TunnelStatePolicy.derive(
                         nowMs = now,
                         pollingStartedMs = pollingStartedMs,
@@ -202,6 +227,7 @@ class TunnelStateTracker(private val context: Context) {
                         hasNetwork = turn.hasPhysicalNetwork,
                         readyStreams = if (ours) turn.readyStreams() else -1,
                         silentSeconds = if (ours) TurnBackend.wgTurnPathSilentSeconds() else -1,
+                        witness = witness,
                     )
                     // Which network is quiet, asked only when one is.
                     val silentNetwork = if (newState != TunnelState.NetworkSilent) SilentNetwork.Other
@@ -210,7 +236,10 @@ class TunnelStateTracker(private val context: Context) {
                         PhysicalNetworkChoice.Transport.WIFI -> SilentNetwork.WiFi
                         PhysicalNetworkChoice.Transport.OTHER -> SilentNetwork.Other
                     }
-                    if (lastHandshakeMs != 0L && firstHandshakeMs == 0L) {
+                    // A VLESS session's synthetic handshake is no session yet: its
+                    // clock starts when the probe passed, not when Xray started.
+                    if (lastHandshakeMs != 0L && firstHandshakeMs == 0L &&
+                        witness != TunnelStatePolicy.Witness.PROBE_PENDING) {
                         firstHandshakeMs = now
                         firstHandshakeElapsedMs = SystemClock.elapsedRealtime()
                     }
@@ -227,7 +256,7 @@ class TunnelStateTracker(private val context: Context) {
                 } catch (_: Exception) {
                     // Backend transient error — keep polling.
                 }
-                delay(POLL_INTERVAL_MS)
+                withTimeoutOrNull(POLL_INTERVAL_MS) { wake.receive() }
             }
         }
     }
@@ -273,6 +302,12 @@ class TunnelStateTracker(private val context: Context) {
     }
 
     companion object {
-        private const val POLL_INTERVAL_MS = 2_000L
+        /**
+         * Screen on only (the loop parks while it is off). 3 s as the Happ client
+         * polls Xray's stats (2026-12-13, the user; it was 2 s): a counter on the
+         * screen needs no more, and a change of state that cannot wait asks for a
+         * poll at once ([pollNow]).
+         */
+        private const val POLL_INTERVAL_MS = 3_000L
     }
 }

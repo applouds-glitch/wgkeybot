@@ -152,4 +152,5 @@
     <dimen name="wgk_tv_block_gap_halo">28dp</dimen>
     <dimen name="wgk_tv_back_gap_halo">12dp</dimen>
     <dimen name="wgk_tv_ring_arc">296dp</dimen>
+    <dimen name="wgk_tv_row_value_max">320dp</dimen>
 </resources>

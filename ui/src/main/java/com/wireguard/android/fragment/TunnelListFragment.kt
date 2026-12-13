@@ -50,7 +50,6 @@ import com.wireguard.android.util.AuthStore
 import com.wireguard.android.util.AutoRefreshPolicy
 import com.wireguard.android.util.SilentServerRefresh
 import com.wireguard.android.util.ErrorMessages
-import com.wireguard.android.util.SplitTunnelPreset
 import com.wireguard.android.util.QuantityFormatter
 import com.wireguard.android.util.ScreenStateMonitor
 import com.wireguard.android.viewmodel.ConfigProxy
@@ -90,6 +89,13 @@ import com.wireguard.android.util.formatConfigLoadedAt
 import com.wireguard.android.util.formatSubscriptionDay
 import com.wireguard.android.util.isTv
 import com.wireguard.android.widget.TvTokenKeyboard
+import com.wireguard.android.xray.DirectCheck
+import com.wireguard.android.xray.ProtocolChoice
+import com.wireguard.android.xray.VlessRules
+import com.wireguard.android.xray.XrayConnect
+import com.wireguard.android.xray.XrayFailure
+import com.wireguard.android.xray.XrayRouting
+import com.wireguard.android.xray.XraySubscription
 import java.time.Instant
 import java.util.Locale
 
@@ -125,6 +131,32 @@ class TunnelListFragment : BaseFragment() {
     private var rendered: TunnelUiState? = null
 
     private var tetherPanel: MainTetherPanel? = null
+
+    /**
+     * VLESS is offered (a subscription, xray.VlessRules), read anew by every
+     * [refreshButtonState]; null: no VLESS, and the screen is as it was before it.
+     */
+    private var vlessOffer: XrayConnect.Plan? = null
+
+    /**
+     * The protocol [renderProtocol] last put on the screen; null: it has not run
+     * on these views (no config, or before [refreshButtonState] read the offer),
+     * and a state change leaves the protocol views alone rather than flash the
+     * sharing panel up.
+     */
+    private var protocolRendered: VlessRules.Protocol? = null
+
+    /** The servers of the subscription as last read; null: not known (nothing saved yet). */
+    private var vlessServers: List<String>? = null
+
+    /**
+     * A fetch of the server list is under way. The row says so only while no
+     * list is known: with one it keeps naming the server (renderProtocol).
+     */
+    private var vlessLoading = false
+
+    /** The server a live switch is moving to (switchServerLive): the row names it until the switch ends. */
+    private var vlessSwitchingTo: String? = null
 
     /** What the action slot is currently showing, same idea as [rendered]. */
     private var renderedSlotKey: TunnelState? = null
@@ -197,6 +229,13 @@ class TunnelListFragment : BaseFragment() {
             // TV keeps its on-screen control; phones use AppSettingsActivity.
             wgkProfileCard.wgkAutoRefreshBtn?.setOnClickListener { toggleAutoRefresh() }
             wgkProfileCard.wgkProfileIcon.setOnClickListener { onLogIconTap() }
+            // The TV has both since 2026-12-12 (layout-television variants with
+            // the same ids); its D-pad links are linkTvFocus's.
+            wgkProtocolSwitch.apply {
+                wgkProtocolWhitelists.setOnClickListener { chooseProtocol(VlessRules.Protocol.WHITELISTS) }
+                wgkProtocolVless.setOnClickListener { chooseProtocol(VlessRules.Protocol.VLESS) }
+            }
+            wgkVlessServer.wgkVlessServerRow.setOnClickListener { openServerChoice() }
         }
 
         // Register once so stale pending results from previous dialogs don't re-fire.
@@ -246,6 +285,13 @@ class TunnelListFragment : BaseFragment() {
         super.onViewCreated(view, savedInstanceState)
         observeSessionClock()
         binding?.wgkTetherPanel?.let { tetherPanel?.bind(it, viewLifecycleOwner) }
+        // A copy of the subscription fetched after a VLESS connect may change
+        // the server list.
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                XrayRouting.changes.collect { loadSavedVlessServers() }
+            }
+        }
     }
 
     override fun onResume() {
@@ -271,6 +317,7 @@ class TunnelListFragment : BaseFragment() {
         // leave the next view tree unrendered until the state happened to change.
         rendered = null
         renderedSlotKey = null
+        protocolRendered = null
         tetherPanel?.unbind()
         binding = null
         _prefs = null
@@ -344,6 +391,15 @@ class TunnelListFragment : BaseFragment() {
      * question to the user — sign in now? — and everything else a snackbar.
      */
     private fun showConnectError(e: Throwable) {
+        // Nothing through VLESS, and outside the tunnel only a VK host answered:
+        // a whitelist-only network, where the other way is the one that works
+        // (DirectCheck; ported from iOS a85d54f). Offered, switched only on a tap.
+        if (generateSequence(e) { it.cause }.filterIsInstance<XrayFailure>().firstOrNull()?.direct ==
+            DirectCheck.Verdict.WHITELIST
+        ) {
+            showWhitelistOffer()
+            return
+        }
         // The relays answered neither over UDP nor over TCP on this network, or VK
         // does not answer on it at all: the DNS mode is the way left (DnsOffer).
         dnsOfferReason(e)?.let {
@@ -415,6 +471,33 @@ class TunnelListFragment : BaseFragment() {
             modeInEffect = ConnectionMode.inEffect(context),
         )
         return reason.takeIf { offer }
+    }
+
+    /**
+     * Whitelists, offered after a VLESS connect a whitelist-only network let
+     * nothing through; taken, the way changes as a tap on the switch changes it
+     * (with its lock) and the connect starts at once.
+     */
+    private fun showWhitelistOffer() {
+        Log.i(TAG, "whitelist offer: shown")
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.wgk_vless_whitelist_offer_title)
+            .setMessage(R.string.wgk_vless_whitelist_offer_body)
+            .setPositiveButton(R.string.wgk_connect_action) { _, _ ->
+                Log.i(TAG, "whitelist offer: accepted")
+                val ctx = context ?: return@setPositiveButton
+                if (protocolLocked()) {
+                    showSnackbar(getString(R.string.wgk_protocol_disconnect_first))
+                    return@setPositiveButton
+                }
+                ProtocolChoice.choose(ctx, VlessRules.Protocol.WHITELISTS)
+                binding?.let { renderProtocol(it) }
+                toggleWgKeybot()
+            }
+            .setNegativeButton(R.string.wgk_vless_whitelist_offer_later) { _, _ ->
+                Log.i(TAG, "whitelist offer: declined")
+            }
+            .show()
     }
 
     /** The DNS mode, offered with what it costs; taken, it connects at once. */
@@ -501,7 +584,10 @@ class TunnelListFragment : BaseFragment() {
                     // early-returns (tunnel.state is already DOWN) and never reaches
                     // stopForTunnel — so userInitiatedStop would stay false and a
                     // start still in flight would bring the proxy up after the stop.
-                    withContext(Dispatchers.IO) {
+                    // Not for a VLESS (Xray) session: no proxy to stop, and
+                    // stopForTunnel would unregister the VpnService from native
+                    // while Xray's sockets still depend on it.
+                    if (!Application.getTunnelManager().xraySession) withContext(Dispatchers.IO) {
                         Application.getTurnProxyManager().stopForTunnel(TunnelManager.PRIMARY_TUNNEL_NAME)
                     }
                 }
@@ -510,6 +596,16 @@ class TunnelListFragment : BaseFragment() {
                 // connect can end DOWN if the WireGuard handshake never completes.
                 val resultState = tunnel.setStateAsync(newState)
                 if (resultState == Tunnel.State.UP) vm.notifyTunnelUp() else vm.notifyTunnelDown()
+                // The screen went Disconnected before the teardown above, while the
+                // tunnel was still up, so the state change could not move the
+                // protocol views yet (renderProtocolIfMoved), nor lift the lock's
+                // dimming: the way not chosen stayed dimmed after a VLESS stop
+                // (seen on the Haier TV, 2026-12-12), since the screen's own
+                // state did not move again once the tunnel was down.
+                binding?.let {
+                    renderProtocolIfMoved(it)
+                    renderProtocolLock(it)
+                }
             } catch (e: Exception) {
                 if (e is CancellationException) {
                     settleCancelledConnect(connecting)
@@ -568,6 +664,11 @@ class TunnelListFragment : BaseFragment() {
                 return@launch
             }
 
+            // Whether VLESS is offered, before anything is shown: the sharing
+            // panel must not flash up for a VLESS choice (renderProtocol).
+            val appContext = requireContext().applicationContext
+            vlessOffer = withContext(Dispatchers.IO) { XrayConnect.offer(appContext) }
+
             tvKeyboard?.detach()
             b.wgkNoConfigContainer.isVisible = false
             b.wgkProfileCard.root.isVisible = true
@@ -579,8 +680,9 @@ class TunnelListFragment : BaseFragment() {
             renderActionSlot(b, vm.uiState.value)
             b.wgkStatusZone.root.isVisible = true
             b.wgkQuickControls?.isVisible = true
-            b.wgkTetherPanel?.root?.isVisible = tetherPanel != null
-            b.wgkSharingDivider?.isVisible = tetherPanel != null
+            // The sharing panel, the protocol card and the status card's label
+            // follow the VLESS choice (renderProtocol).
+            renderProtocol(b)
             b.wgkFooterRow.root.isVisible = true
             b.wgkTvControl?.isVisible = true
             renderTvHeader(b, authed = true)
@@ -597,6 +699,7 @@ class TunnelListFragment : BaseFragment() {
 
             renderAutoRefreshControl(b)
             checkAutoRefresh(auth)
+            if (vlessOffer != null) loadSavedVlessServers()
 
             if (tunnel.state == Tunnel.State.UP && !vm.isConnecting) {
                 vm.ensurePollingActive()
@@ -663,6 +766,8 @@ class TunnelListFragment : BaseFragment() {
         b.wgkStatusZone.root.isVisible = false
         b.wgkQuickControls?.isVisible = false
         b.wgkTetherPanel?.root?.isVisible = false
+        b.wgkProtocolSwitch.root.isVisible = false
+        protocolRendered = null
         b.wgkFooterRow.root.isVisible = false
         b.wgkTvControl?.isVisible = false
         renderTvHeader(b, authed = false)
@@ -794,6 +899,8 @@ class TunnelListFragment : BaseFragment() {
             // (waiting for a network, back again), so this is where the TV's
             // network pill catches a change without a callback of its own.
             renderTvNetworkPill(b)
+            renderProtocolLock(b)
+            renderProtocolIfMoved(b)
         }
         renderSessionMetrics(b, ui, prev)
     }
@@ -1182,6 +1289,314 @@ class TunnelListFragment : BaseFragment() {
         }
     }
 
+    // ── Whitelists or VLESS ────────────────────────────────────────────────────
+
+    /**
+     * The protocol switch and the server row (a TV too since 2026-12-12), the status card's
+     * protocol label and the sharing panel, from [vlessOffer], the stored choice
+     * (or its default) and the tunnel that is up (ProtocolChoice.shown). The
+     * switch is gone without a VLESS subscription. Sharing is not
+     * offered over VLESS: it checks its upstream against the WireGuard addresses,
+     * which Xray's TUN does not have, so the panel goes rather than show a toggle
+     * that cannot work — and the server row takes its place at the top of the
+     * bottom card, so that card has the same two rows either way.
+     */
+    private fun renderProtocol(b: TunnelListFragmentBinding) {
+        val ctx = context ?: return
+        val offer = vlessOffer
+        // What runs if a tunnel is up, else what the next connect runs
+        // (VlessRules.shown): VLESS is the default with nothing chosen, so a
+        // subscription arriving under a WireGuard tunnel must not relabel it.
+        val shown = ProtocolChoice.shown(ctx, available = offer != null)
+        protocolRendered = shown
+        val vless = shown == VlessRules.Protocol.VLESS
+        val label = if (vless) R.string.wgk_vless_label else R.string.wgk_wireguard_label
+        b.wgkStatusZone.wgkProtocolLabel?.setText(label)
+        // The TV's session card carries the same tag (view_wgk_tv_session_card).
+        b.wgkTvSession?.wgkTvSessionTag?.setText(label)
+        val sharing = tetherPanel != null && !vless
+        val server = b.wgkVlessServer
+        val serverRow = vless && offer != null
+        b.wgkTetherPanel?.root?.isVisible = sharing
+        server.wgkVlessServerRow.isVisible = serverRow
+        b.wgkSharingDivider?.isVisible = sharing || serverRow
+        val switch = b.wgkProtocolSwitch
+        switch.root.isVisible = offer != null
+        linkTvFocus(b, vless)
+        if (offer == null) return
+        switch.wgkProtocolWhitelists.isSelected = !vless
+        switch.wgkProtocolVless.isSelected = vless
+        renderProtocolLock(b)
+        val servers = vlessServers
+        server.wgkVlessServerValue.text = when {
+            // Only with nothing to name yet: a refresh of a known list (the
+            // refresh button, after every config update) put "Loading…" in
+            // place of the server for seconds, as iOS never does (VlessHome
+            // shows it only for a tap on a row without a list).
+            vlessLoading && servers.isNullOrEmpty() -> getString(R.string.wgk_vless_server_loading)
+            servers.isNullOrEmpty() -> getString(R.string.wgk_vless_server_unknown)
+            else -> {
+                val index = vlessSwitchingTo?.let { servers.indexOf(it) }?.takeIf { it >= 0 }
+                    ?: VlessRules.pickServer(servers, ProtocolChoice.server(ctx), offer.knobs.index)
+                servers.getOrNull(index)?.let { serverName(it, index) } ?: getString(R.string.wgk_vless_server_unknown)
+            }
+        }
+    }
+
+    /**
+     * The D-pad links of the TV's right column (layout-television): the
+     * protocol switch and the server row come and go above the fixed list
+     * (view_wgk_footer_row), so up from its first row and down from the
+     * switch are set here, to whatever is shown. Up from the list and from the
+     * server row lands on the chosen segment. A target that is gone cannot be
+     * named: before API 26 focus search does not walk on past one and focus
+     * would stay put. Ends stop at themselves, as the rest of the list. Does
+     * nothing on the phone layout.
+     */
+    private fun linkTvFocus(b: TunnelListFragmentBinding, vless: Boolean) {
+        val config = b.wgkFooterRow.wgkConfigBtn ?: return
+        val switch = b.wgkProtocolSwitch
+        val server = b.wgkVlessServer.wgkVlessServerRow
+        val chosen = if (!switch.root.isVisible) null
+            else if (vless) switch.wgkProtocolVless else switch.wgkProtocolWhitelists
+        val serverShown = server.takeIf { it.isVisible }
+        config.nextFocusUpId = (serverShown ?: chosen ?: config).id
+        val below = (serverShown ?: config).id
+        for (segment in listOf(switch.wgkProtocolWhitelists, switch.wgkProtocolVless)) {
+            segment.nextFocusDownId = below
+            segment.nextFocusUpId = segment.id
+        }
+        server.nextFocusUpId = (chosen ?: server).id
+        server.nextFocusDownId = config.id
+        server.nextFocusRightId = server.id
+    }
+
+    /**
+     * [renderProtocol] again when what it would show has moved since: a tunnel
+     * that ran one way went down while the next connect runs the other (the
+     * default VLESS under a WireGuard tunnel, VlessRules.shown). Not before it
+     * has run on these views ([protocolRendered]).
+     */
+    private fun renderProtocolIfMoved(b: TunnelListFragmentBinding) {
+        val ctx = context ?: return
+        val rendered = protocolRendered ?: return
+        if (ProtocolChoice.shown(ctx, available = vlessOffer != null) != rendered) renderProtocol(b)
+    }
+
+    /**
+     * While the choice cannot change ([protocolLocked]) the way not chosen is
+     * dimmed, so the switch does not look like an offer; it still takes the tap
+     * and answers with why. Called on every state change as well ([render]).
+     */
+    private fun renderProtocolLock(b: TunnelListFragmentBinding) {
+        val switch = b.wgkProtocolSwitch
+        val idle = if (protocolLocked()) LOCKED_SEGMENT_ALPHA else 1f
+        switch.wgkProtocolWhitelists.alpha = if (switch.wgkProtocolWhitelists.isSelected) 1f else idle
+        switch.wgkProtocolVless.alpha = if (switch.wgkProtocolVless.isSelected) 1f else idle
+    }
+
+    /** The panel's name of a server, or "Server N" for one without a name. */
+    private fun serverName(remark: String, index: Int): String =
+        remark.trim().ifEmpty { getString(R.string.wgk_vless_server_unnamed, index + 1) }
+
+    /**
+     * Reads the saved server list off the main thread (encrypted storage, the
+     * debug bench file, native's parse), then renders. No network: the list is
+     * fetched by a connect, the refresh button or a tap on the server row.
+     */
+    private fun loadSavedVlessServers() {
+        val offer = vlessOffer ?: return
+        val ctx = context?.applicationContext ?: return
+        lifecycleScope.launch {
+            val servers = withContext(Dispatchers.IO) {
+                try {
+                    XrayConnect.obtain(ctx, offer, XrayConnect.Fetch.SAVED)?.remarks
+                } catch (e: XraySubscription.FetchException) {
+                    Log.i(TAG, "VLESS servers: none to show (${e.kind})")
+                    null
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    Log.w(TAG, "VLESS servers: the saved list is unreadable: ${e.javaClass.simpleName}")
+                    null
+                }
+            }
+            // A fetch that started meanwhile has the newer list.
+            if (vlessLoading || vlessOffer !== offer) return@launch
+            vlessServers = servers
+            binding?.let { renderProtocol(it) }
+        }
+    }
+
+    /**
+     * Whether the protocol and the server may change now: only while nothing is
+     * up or on its way up — the choice is read when a connect starts, and a
+     * change under a running tunnel would leave the screen naming what is not
+     * running. The rule Settings' routing row follows too (ProtocolChoice.locked);
+     * this screen adds its own connect the tracker may not show yet.
+     */
+    private fun protocolLocked(): Boolean =
+        ProtocolChoice.locked(connectingHere = vm.isConnecting || pendingTunnel != null)
+
+    private fun chooseProtocol(protocol: VlessRules.Protocol) {
+        val ctx = context ?: return
+        val offer = vlessOffer ?: return
+        // Against what the switch shows, not the stored choice: under a running
+        // WireGuard tunnel the default VLESS is chosen while Whitelists is shown,
+        // and a tap on VLESS must hear "disconnect first", not nothing.
+        if (ProtocolChoice.shown(ctx, available = true) == protocol) return
+        if (protocolLocked()) {
+            showSnackbar(getString(R.string.wgk_protocol_disconnect_first))
+            return
+        }
+        ProtocolChoice.choose(ctx, protocol)
+        Log.i(TAG, "connection type chosen: ${protocol.pref}")
+        binding?.let { renderProtocol(it) }
+        // A hint on when to pick which way.
+        showSnackbar(getString(
+            if (protocol == VlessRules.Protocol.VLESS) R.string.wgk_protocol_vless_hint
+            else R.string.wgk_protocol_whitelists_hint
+        ))
+        if (protocol == VlessRules.Protocol.VLESS && vlessServers == null && !vlessLoading) {
+            lifecycleScope.launch { fetchVlessServers(offer) }
+        }
+    }
+
+    /**
+     * What picking a server does now ([VlessRules.serverChange]): kept for the
+     * next connect, or run at once in the VLESS session that is up.
+     */
+    private fun serverChange(): VlessRules.ServerChange =
+        ProtocolChoice.serverChange(connectingHere = vm.isConnecting || pendingTunnel != null)
+
+    /** "Not now" for the server row: wait for a VLESS session to settle, else disconnect first. */
+    private fun refuseServerChange() {
+        val wait = ProtocolChoice.running() == VlessRules.Protocol.VLESS
+        showSnackbar(getString(if (wait) R.string.wgk_vless_switch_wait else R.string.wgk_protocol_disconnect_first))
+    }
+
+    /** The server row: the list to pick from, fetched first if nothing is known yet. */
+    private fun openServerChoice() {
+        val offer = vlessOffer ?: return
+        if (serverChange() == VlessRules.ServerChange.LOCKED) {
+            refuseServerChange()
+            return
+        }
+        val servers = vlessServers
+        // A known list opens even while a refresh of it runs: the row names the
+        // server then, not "Loading…", so a tap that did nothing would look broken.
+        if (!servers.isNullOrEmpty()) {
+            showServerDialog(servers, offer)
+            return
+        }
+        if (vlessLoading) return
+        lifecycleScope.launch {
+            if (fetchVlessServers(offer) && isResumed && serverChange() != VlessRules.ServerChange.LOCKED)
+                vlessServers?.takeIf { it.isNotEmpty() }?.let { showServerDialog(it, offer) }
+        }
+    }
+
+    /** The servers to pick from, in the dialog style of the settings screen's choices. */
+    private fun showServerDialog(servers: List<String>, offer: XrayConnect.Plan) {
+        val ctx = requireContext()
+        val names = servers.mapIndexed { i, remark -> serverName(remark, i) }.toTypedArray()
+        val checked = VlessRules.pickServer(servers, ProtocolChoice.server(ctx), offer.knobs.index)
+            .takeIf { it in servers.indices } ?: -1
+        MaterialAlertDialogBuilder(ctx)
+            .setTitle(R.string.wgk_vless_server_label)
+            .setSingleChoiceItems(names, checked) { dialog, which ->
+                dialog.dismiss()
+                // By name: the panel may reorder its list (VlessRules.pickServer).
+                val name = servers[which]
+                when (serverChange()) {
+                    VlessRules.ServerChange.LOCKED -> refuseServerChange()
+                    VlessRules.ServerChange.STORE -> {
+                        ProtocolChoice.chooseServer(ctx, name)
+                        binding?.let { renderProtocol(it) }
+                    }
+                    VlessRules.ServerChange.LIVE -> if (which != checked) switchServerLive(name)
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    /**
+     * Runs [name] in the VLESS session that is up, the VPN staying up
+     * (TunnelManager.switchXrayServer; the screen says "Handshake…" until the
+     * new server answered). In the application's scope: a switch cut off
+     * halfway by leaving the screen would leave the session between two
+     * servers. The row names the new server at once, and the old one again if
+     * the switch did not hold (the snackbar says why).
+     */
+    private fun switchServerLive(name: String) {
+        Log.i(TAG, "VLESS server chosen while connected: switching in the running session")
+        vlessSwitchingTo = name
+        binding?.let { renderProtocol(it) }
+        Application.getCoroutineScope().launch(Dispatchers.Main.immediate) {
+            val result = try {
+                Application.getTunnelManager().switchXrayServer(name)
+            } finally {
+                vlessSwitchingTo = null
+            }
+            when (result) {
+                is TunnelManager.ServerSwitch.KeptPrevious -> showSnackbar(result.message)
+                is TunnelManager.ServerSwitch.Down -> showSnackbar(result.message)
+                // The session ended or a stop got in first: nothing to say.
+                TunnelManager.ServerSwitch.NotNow, TunnelManager.ServerSwitch.Switched,
+                TunnelManager.ServerSwitch.Aborted -> Unit
+            }
+            binding?.let { renderProtocol(it) }
+        }
+    }
+
+    /**
+     * Fetches the server list now (and keeps it as the saved copy); false if
+     * the panel gave none, with a snackbar unless [quiet]. The row says
+     * "Loading…" meanwhile only when no list is known.
+     *
+     * [quiet]: a refresh of a list already on the screen, which stays as it is
+     * on a failure: the failure goes to the log only, and the config's own
+     * snackbar is not covered by it.
+     */
+    private suspend fun fetchVlessServers(offer: XrayConnect.Plan, quiet: Boolean = false): Boolean {
+        if (vlessLoading) return false
+        val ctx = context?.applicationContext ?: return false
+        vlessLoading = true
+        binding?.let { renderProtocol(it) }
+        try {
+            vlessServers = withContext(Dispatchers.IO) {
+                XrayConnect.obtain(ctx, offer, XrayConnect.Fetch.FRESH)
+            }?.remarks
+            return true
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            // The kind only: the detail is for the subscription's own log lines.
+            val kind = (e as? XraySubscription.FetchException)?.kind
+            Log.i(TAG, "VLESS servers: the fetch failed (${kind ?: e.javaClass.simpleName})" +
+                if (quiet) "; the known list stays" else "")
+            if (isAdded && !quiet) showSnackbar(getString(
+                if (kind == null || kind == XraySubscription.Kind.UNREACHABLE) R.string.wgk_vless_servers_load_failed
+                else XraySubscription.messageRes(kind)
+            ))
+            return false
+        } finally {
+            vlessLoading = false
+            binding?.let { renderProtocol(it) }
+        }
+    }
+
+    /** The refresh button's part for VLESS: whether it is offered after the new answer, and its servers. */
+    private suspend fun refreshVlessServers() {
+        val ctx = context?.applicationContext ?: return
+        val offer = withContext(Dispatchers.IO) { XrayConnect.offer(ctx) }
+        // Another subscription (the API handed out a new URL): the list on the
+        // screen is the old one's, so it goes, and the row says "Loading…".
+        if (offer?.url != vlessOffer?.url) vlessServers = null
+        vlessOffer = offer
+        binding?.let { renderProtocol(it) }
+        if (offer != null) fetchVlessServers(offer, quiet = !vlessServers.isNullOrEmpty())
+    }
+
     // ── Refresh config ─────────────────────────────────────────────────────────
 
     /**
@@ -1200,69 +1615,93 @@ class TunnelListFragment : BaseFragment() {
         if (!manual && !auth.isAutoRefreshEnabled()) return
         val accessToken = auth.getAccessToken() ?: run {
             showSnackbar(getString(R.string.wgk_no_access_token))
+            // The VLESS subscription has its own URL (a debug xraysub, or the
+            // one the API gave before): the button refreshes it all the same.
+            if (manual) lifecycleScope.launch { refreshVlessServers() }
             return
         }
         vm.refreshInProgress = true
         startRefreshAnim()
         lifecycleScope.launch {
             try {
-                val resp = withContext(Dispatchers.IO) { ApiClient.getConfig(accessToken) }
-                auth.saveSubscriptionExpiresAt(resp.subscriptionExpiresAt)
-                auth.saveRefreshed()
-
-                // Manual refresh applies immediately (reconnects if up) and confirms
-                // with a snackbar. Auto-refresh only persists the new config — it never
-                // reconnects an active tunnel; the change takes effect on the next connect.
-                val newHash = sha256(resp.config)
-                if (newHash != auth.getLastConfigHash()) {
-                    val config = com.wireguard.config.Config.parse(resp.config.byteInputStream())
-                    applyConfig(config, reconnect = manual, showFeedback = manual)
-                    auth.saveLastConfigHash(newHash)
-                    if (afterSilentServer != null) connectOnNewConfig()
-                } else {
-                    // The config on the device was just checked against the server:
-                    // the card shows when it was checked, not when it last changed.
-                    recordConfigLoaded()
-                    refreshButtonState()
-                    if (manual) showConfigUpdatedSnackbar(R.string.wgk_config_up_to_date)
-                    if (afterSilentServer != null) {
-                        Log.i(TAG, "the config after a server that did not answer is the same")
-                        showConnectError(afterSilentServer)
-                    }
-                }
-
-                checkForUpdate(resp.latestVersion, resp.downloadUrl)
-            } catch (e: ApiClient.UnauthorizedException) {
-                AuthStore.getInstance(requireContext()).saveSubscriptionExpiresAt(
-                    "1970-01-01T00:00:00Z"  // force expired
-                )
-                refreshButtonState()
-            } catch (e: ApiClient.UpgradeRequiredException) {
-                showUpgradeRequired(e.downloadUrl)
-            } catch (e: Exception) {
-                // lifecycleScope cancels this with the screen, and the answer comes
-                // when the request ends — up to a minute later behind an API that
-                // does not answer, the direct request and then the DNS tunnel — to
-                // a fragment that is no longer attached. getString
-                // throws there, out of a coroutine already cancelled, and nothing
-                // catches that: the process died, and the VPN service with it.
-                if (e is CancellationException) throw e
-                if (afterSilentServer != null) {
-                    // The kind only: a message may name the host.
-                    Log.i(TAG, "config fetch after a server that did not answer failed: ${e.javaClass.simpleName}")
-                    showConnectError(afterSilentServer)
-                } else if (newVersion) {
-                    // The kind only: a message may name the host.
-                    Log.i(TAG, "config fetch for the new version failed: ${e.javaClass.simpleName}")
-                    // Off the tunnel the API may be out of reach: through it once it
-                    // is up. A failure through the tunnel itself waits for the next launch.
-                    if (vm.uiState.value.state != TunnelState.Connected) vm.pendingAutoRefresh = true
-                } else {
-                    showSnackbar(getString(R.string.wgk_refresh_error_format, e.message ?: ""))
-                }
+                refreshConfigOnce(accessToken, auth, manual, newVersion, afterSilentServer)
+                // The button refreshes the VLESS server list too, under the same
+                // spinner, whatever the config call came to: the subscription
+                // has its own URL (the one saved before, if the call failed) and
+                // its own failure, shown by itself.
+                if (manual) refreshVlessServers()
             } finally {
                 stopRefreshAnim()
                 vm.refreshInProgress = false
+            }
+        }
+    }
+
+    /** [refreshConfig]'s config call and what it shows; returns normally whatever its outcome but a cancel. */
+    private suspend fun refreshConfigOnce(
+        accessToken: String,
+        auth: AuthStore,
+        manual: Boolean,
+        newVersion: Boolean,
+        afterSilentServer: Throwable?,
+    ) {
+        try {
+            val resp = withContext(Dispatchers.IO) { ApiClient.getConfig(accessToken) }
+            auth.saveSubscriptionExpiresAt(resp.subscriptionExpiresAt)
+            auth.saveSubscriptionUrl(resp.subscriptionUrl)
+            auth.saveRefreshed()
+            // The link with no saved copy (its last fetch failed): fetched again now.
+            context?.let { XrayConnect.fetchIfMissingInBackground(it, "config from the API") }
+
+            // Manual refresh applies immediately (reconnects if up) and confirms
+            // with a snackbar. Auto-refresh only persists the new config — it never
+            // reconnects an active tunnel; the change takes effect on the next connect.
+            val newHash = sha256(resp.config)
+            if (newHash != auth.getLastConfigHash()) {
+                val config = com.wireguard.config.Config.parse(resp.config.byteInputStream())
+                applyConfig(config, reconnect = manual, showFeedback = manual)
+                auth.saveLastConfigHash(newHash)
+                if (afterSilentServer != null) connectOnNewConfig()
+            } else {
+                // The config on the device was just checked against the server:
+                // the card shows when it was checked, not when it last changed.
+                recordConfigLoaded()
+                refreshButtonState()
+                if (manual) showConfigUpdatedSnackbar(R.string.wgk_config_up_to_date)
+                if (afterSilentServer != null) {
+                    Log.i(TAG, "the config after a server that did not answer is the same")
+                    showConnectError(afterSilentServer)
+                }
+            }
+
+            checkForUpdate(resp.latestVersion, resp.downloadUrl)
+        } catch (e: ApiClient.UnauthorizedException) {
+            AuthStore.getInstance(requireContext()).saveSubscriptionExpiresAt(
+                "1970-01-01T00:00:00Z"  // force expired
+            )
+            refreshButtonState()
+        } catch (e: ApiClient.UpgradeRequiredException) {
+            showUpgradeRequired(e.downloadUrl)
+        } catch (e: Exception) {
+            // lifecycleScope cancels this with the screen, and the answer comes
+            // when the request ends — up to a minute later behind an API that
+            // does not answer, the direct request and then the DNS tunnel — to
+            // a fragment that is no longer attached. getString
+            // throws there, out of a coroutine already cancelled, and nothing
+            // catches that: the process died, and the VPN service with it.
+            if (e is CancellationException) throw e
+            if (afterSilentServer != null) {
+                // The kind only: a message may name the host.
+                Log.i(TAG, "config fetch after a server that did not answer failed: ${e.javaClass.simpleName}")
+                showConnectError(afterSilentServer)
+            } else if (newVersion) {
+                // The kind only: a message may name the host.
+                Log.i(TAG, "config fetch for the new version failed: ${e.javaClass.simpleName}")
+                // Off the tunnel the API may be out of reach: through it once it
+                // is up. A failure through the tunnel itself waits for the next launch.
+                if (vm.uiState.value.state != TunnelState.Connected) vm.pendingAutoRefresh = true
+            } else {
+                showSnackbar(getString(R.string.wgk_refresh_error_format, e.message ?: ""))
             }
         }
     }
@@ -1330,6 +1769,8 @@ class TunnelListFragment : BaseFragment() {
             ConnectionImport.saveSession(auth, it)
             vm.pendingAutoRefresh = false
         }
+        // A new link: its subscription fetched now (XrayConnect.fetchIfMissing).
+        context?.let { XrayConnect.fetchIfMissingInBackground(it, "config imported") }
         finishConfigUpdate(tunnel, reconnect = true, showFeedback = true)
     }
 
@@ -1530,15 +1971,15 @@ class TunnelListFragment : BaseFragment() {
                     if (selectedApps.isNotEmpty()) isExcluded = true
                 }
                 // Wizard entry: force the requested tab. "Include" starts from an empty
-                // selection, "exclude" from the apps that are better off outside a VPN;
-                // the picker ticks the ones that are installed.
+                // selection, "exclude" from the apps that look for a VPN; the picker
+                // ticks the ones that are installed (VpnSeekingApps.wizardStart).
                 if (forceExcluded != null) {
                     isExcluded = forceExcluded
-                    selectedApps = ArrayList(SplitTunnelPreset.forWizard(forceExcluded))
+                    selectedApps = ArrayList()
                 }
 
                 currentSplitProxy = proxy
-                AppListDialogFragment.newInstance(selectedApps, isExcluded)
+                AppListDialogFragment.newInstance(selectedApps, isExcluded, wizardStart = forceExcluded != null)
                     .show(childFragmentManager, null)
             } catch (e: Exception) { showSnackbar(ErrorMessages[e]) }
         }
@@ -1800,6 +2241,9 @@ class TunnelListFragment : BaseFragment() {
 
     companion object {
         private const val TAG = "WireGuard/TunnelListFragment"
+
+        /** The way not chosen while a tunnel is up: Material's disabled-content opacity. */
+        private const val LOCKED_SEGMENT_ALPHA = 0.38f
 
         /**
          * Set by the TV settings screen's "Refresh now", cleared by the next

@@ -118,6 +118,14 @@ enum class SilentNetwork { Mobile, WiFi, Other }
  * tunnel is still connecting and says so, and the connect's own deadline rules.
  * [readyStreams] is -1 for a tunnel that does not run over TURN (or whose proxy
  * is not running), which leaves the handshake as the only witness, as before.
+ *
+ * A VLESS (Xray) session has no handshake: GoBackend reports "now" while the
+ * instance runs (XrayStatistics), from the moment Xray starts, before anything
+ * went through it. Its witness is the connect's probe through the tunnel
+ * ([Witness]): "Handshake…" until the probe passed, Connected right after. Until
+ * 2026-12-11 it went through the WireGuard stage below, timed from Xray's start
+ * and read every 2 s: "Handshake…" for 4–5 s after the probe had already passed
+ * (the user's three connects on the Pixel that day).
  */
 object TunnelStatePolicy {
     const val HANDSHAKE_DISPLAY_SECONDS = 5L
@@ -128,6 +136,18 @@ object TunnelStatePolicy {
     // How long the path has to be silent before the screen says so.
     const val NETWORK_SILENT_SECONDS = 10
 
+    /** What says the session's path works. */
+    enum class Witness {
+        /** WireGuard's handshake: "Handshake…" for [HANDSHAKE_DISPLAY_SECONDS] after it is first seen. */
+        HANDSHAKE,
+
+        /** A VLESS session whose probe has not passed yet: the handshake is synthetic, so "Handshake…" however long. */
+        PROBE_PENDING,
+
+        /** A VLESS session whose probe passed (or a restore, which has none, with Xray running): Connected at once. */
+        PROBE_PASSED,
+    }
+
     fun derive(
         nowMs: Long,
         pollingStartedMs: Long,
@@ -136,6 +156,7 @@ object TunnelStatePolicy {
         hasNetwork: Boolean,
         readyStreams: Int,
         silentSeconds: Int = -1,
+        witness: Witness = Witness.HANDSHAKE,
     ): TunnelState = when {
         lastHandshakeMs == 0L ->
             if (nowMs - pollingStartedMs > INITIAL_HANDSHAKE_TIMEOUT_MS) TunnelState.Failed
@@ -144,6 +165,8 @@ object TunnelStatePolicy {
         silentSeconds >= NETWORK_SILENT_SECONDS -> TunnelState.NetworkSilent
         readyStreams == 0 -> TunnelState.Reconnecting
         (nowMs - lastHandshakeMs) / 1000 > HANDSHAKE_STALE_SECONDS -> TunnelState.Reconnecting
+        witness == Witness.PROBE_PASSED -> TunnelState.Connected
+        witness == Witness.PROBE_PENDING -> TunnelState.Handshake
         firstHandshakeSeenMs == 0L ||
             (nowMs - firstHandshakeSeenMs) / 1000 < HANDSHAKE_DISPLAY_SECONDS -> TunnelState.Handshake
         else -> TunnelState.Connected

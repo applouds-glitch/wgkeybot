@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <!-- The VLESS server, first row of the bottom card while VLESS is the chosen
+         way (2026-12-12; the sharing row holds this place in the other mode,
+         and the two never show together: TunnelListFragment.renderProtocol).
+         The split row's grid (view_wgk_footer_row): 18dp icon, 12dp, title,
+         value, chevron. No routing line under the title (2026-12-13, the
+         user: it is in Settings). 64dp like the sharing row (8 + 48 + 8),
+         so the ring above does not move when the way changes. -->
+    <LinearLayout
+        android:id="@+id/wgk_vless_server_row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="?attr/selectableItemBackground"
+        android:baselineAligned="false"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:minHeight="64dp"
+        android:orientation="horizontal"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="8dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_dns"
+            app:tint="@color/wgk_on_surface_variant" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:text="@string/wgk_vless_server_label"
+                android:textAppearance="@style/TextAppearance.WGKeyBot.SettingTitle"
+                android:textColor="@color/wgk_on_surface_variant" />
+        </LinearLayout>
+
+        <!-- The server's name as the panel gives it ("🇦🇹 Austria"), on the
+             chevron's line like the split row's value. Capped, so a long name
+             ends in an ellipsis. -->
+        <TextView
+            android:id="@+id/wgk_vless_server_value"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:ellipsize="end"
+            android:maxWidth="188dp"
+            android:maxLines="1"
+            android:text="@string/wgk_vless_server_unknown"
+            android:textAppearance="@style/TextAppearance.WGKeyBot.InstrumentValue"
+            android:textColor="@color/wgk_on_surface" />
+
+        <ImageView
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:layout_marginStart="8dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_chevron_right"
+            app:tint="@color/wgk_on_surface_variant" />
+    </LinearLayout>
+</layout>

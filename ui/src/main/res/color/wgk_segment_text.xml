@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The title of a segment (view_wgk_protocol_switch): full ink when chosen. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_selected="true" android:color="@color/wgk_on_surface" />
+    <item android:color="@color/wgk_on_surface_variant" />
+</selector>

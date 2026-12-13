@@ -169,6 +169,27 @@
                                 android:layout_marginStart="@dimen/wgk_tv_focus_halo"
                                 android:layout_marginEnd="@dimen/wgk_tv_focus_halo" />
 
+                            <!-- Whitelists or VLESS and the VLESS server (2026-12-12): the
+                                 top of the D-pad list, as near the top as on the phone.
+                                 Gone without a VLESS subscription; the D-pad links
+                                 between them and the list are the fragment's
+                                 (linkTvFocus). The server row and the list below each
+                                 overlap the row above by wgk_tv_row_view_overlap. -->
+                            <include
+                                android:id="@+id/wgk_protocol_switch"
+                                layout="@layout/view_wgk_protocol_switch"
+                                android:layout_width="match_parent"
+                                android:layout_height="@dimen/wgk_tv_row_view_height"
+                                android:layout_marginTop="@dimen/wgk_tv_right_gap_row"
+                                android:visibility="gone" />
+
+                            <include
+                                android:id="@+id/wgk_vless_server"
+                                layout="@layout/view_wgk_vless_server"
+                                android:layout_width="match_parent"
+                                android:layout_height="@dimen/wgk_tv_row_view_height"
+                                android:layout_marginTop="@dimen/wgk_tv_row_view_overlap" />
+
                             <include
                                 android:id="@+id/wgk_footer_row"
                                 layout="@layout/view_wgk_footer_row"
