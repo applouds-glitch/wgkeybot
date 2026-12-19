@@ -223,6 +223,20 @@ func closeStale(gen uint64) int {
 	return closed
 }
 
+// CloseAll closes every conn handed out so far and returns how many: for the
+// stop of an instance. Closing the instance does not close the HTTP/2 and QUIC
+// connections XHTTP keeps in a map for the life of the process
+// (globalDialerMap in splithttp); after a server switch without a disconnect
+// they would stay open, to the server just left, until they idle out (300 s).
+// A dial still in flight is refused when it completes, as after any sweep.
+// From the iOS client (27d7d83, 2026-12-18).
+func CloseAll() int {
+	state.Lock()
+	sweep := nextGenLocked()
+	state.Unlock()
+	return closeStale(sweep)
+}
+
 // ── what the package tells its host ──────────────────────────────────────────
 
 var (

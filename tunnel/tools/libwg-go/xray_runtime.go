@@ -682,6 +682,8 @@ func xrayStart(tunFd int, config, options string) (code int) {
 	xrayStatus.Unlock()
 	xrayLog("started: Xray %s, %d outbound(s), tun inbound %q, %d secret(s) masked in this log",
 		core.Version(), sum.Outbounds, sum.TunTag, xrayRedact.Load().Count())
+	// Servers behind a balancer are measured anew on another network.
+	xrayreset.AttachServerChecks(pb, inst)
 	// Closes Xray's connections after a long sleep (no wakelock in a VLESS
 	// session): HTTP/2's health check would find them dead up to a minute
 	// after wake.
@@ -702,19 +704,22 @@ func xrayStop() {
 	xrayStatus.Unlock()
 
 	xrayreset.StopFreezeDetector()
+	xrayreset.DetachServerChecks()
 	err := xrayInst.Close()
 	xrayInst = nil
 	xrayActive.Store(false)
 	xrayServers.Reset(nil, xrayServerMode())
+	// What XHTTP keeps open past the instance, to the server just left.
+	closed := xrayreset.CloseAll()
 
 	xrayStatus.Lock()
 	xrayStatus.since = time.Time{}
 	xrayStatus.up, xrayStatus.down = nil, nil
 	xrayStatus.Unlock()
 	if err != nil {
-		xrayErrorLog("stopped after %s with a close error: %v", time.Since(since).Round(time.Second), err)
+		xrayErrorLog("stopped after %s with a close error: %v; closed %d connection(s) left open", time.Since(since).Round(time.Second), err, closed)
 	} else {
-		xrayLog("stopped after %s: up %d B, down %d B", time.Since(since).Round(time.Second), up, down)
+		xrayLog("stopped after %s: up %d B, down %d B; closed %d connection(s) left open", time.Since(since).Round(time.Second), up, down, closed)
 	}
 }
 

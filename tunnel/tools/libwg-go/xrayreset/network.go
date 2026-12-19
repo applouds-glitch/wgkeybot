@@ -33,6 +33,9 @@ import "fmt"
 //     error at once, and Xray dials again by itself. The TURN path treats the
 //     same blink the same way (noteNetworkState: no recycling).
 //
+// After the sweep the servers behind a balancer are measured anew
+// (observatory.go).
+//
 // Android gives a network that was torn down and brought up again a new
 // handle, so that is a new network here.
 func SetNetwork(handle int64) {
@@ -57,6 +60,7 @@ func SetNetwork(handle int64) {
 		if instanceActive() || closed > 0 {
 			logLine(fmt.Sprintf("network changed: closed %d connection(s)", closed))
 		}
+		recheckServers()
 		return
 	}
 	if changed && instanceActive() {

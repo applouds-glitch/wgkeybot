@@ -28,8 +28,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 
 /** One update at a time, retained across activity recreation and settings trips. */
@@ -116,68 +114,27 @@ object AppUpdater {
         mutableState.value = state
     }
 
-    private suspend fun download(context: Context, initialUrl: String, destination: File) {
+    private suspend fun download(context: Context, url: String, destination: File) {
         val partial = File(destination.parentFile, "update.part")
-        var url = URL(initialUrl)
+        val download = ResumableDownload(partial, UpdatePolicy.MAX_APK_BYTES, log = { Log.i("AppUpdater", it) })
+        var lastProgress = 0L
         try {
-            repeat(6) {
-                currentCoroutineContext().ensureActive()
-                if (!UpdatePolicy.isSecureUrl(url.toString()))
-                    throw IOException(context.getString(R.string.wgk_update_invalid_url))
-                val connection = (url.openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = false
-                    connectTimeout = 15_000
-                    readTimeout = 30_000
-                    setRequestProperty("Accept-Encoding", "identity")
-                }
-                try {
-                    val code = connection.responseCode
-                    if (code in listOf(301, 302, 303, 307, 308)) {
-                        val location = connection.getHeaderField("Location")
-                            ?: throw IOException("HTTP $code")
-                        url = URL(url, location)
-                        return@repeat
-                    }
-                    if (code != HttpURLConnection.HTTP_OK) throw IOException("HTTP $code")
-                    val total = connection.contentLengthLong
-                    if (total > UpdatePolicy.MAX_APK_BYTES)
-                        throw IOException(context.getString(R.string.wgk_update_too_large))
-                    publish(State.Downloading(0, total))
-                    connection.inputStream.use { input ->
-                        partial.outputStream().use { output ->
-                            val buffer = ByteArray(64 * 1024)
-                            var count = 0L
-                            var lastProgress = 0L
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val read = input.read(buffer)
-                                currentCoroutineContext().ensureActive()
-                                if (read < 0) break
-                                count += read
-                                if (count > UpdatePolicy.MAX_APK_BYTES)
-                                    throw IOException(context.getString(R.string.wgk_update_too_large))
-                                output.write(buffer, 0, read)
-                                val now = android.os.SystemClock.elapsedRealtime()
-                                if (now - lastProgress >= 150) {
-                                    publish(State.Downloading(count, total))
-                                    lastProgress = now
-                                }
-                            }
-                            if (count == 0L || (total >= 0 && count != total))
-                                throw IOException(context.getString(R.string.wgk_update_incomplete))
-                            output.fd.sync()
-                        }
-                    }
-                    if (!partial.renameTo(destination)) throw IOException("Cannot save APK")
-                    return
-                } finally {
-                    connection.disconnect()
+            download.fetch(url) { bytes, total ->
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastProgress >= 150) {
+                    publish(State.Downloading(bytes, total))
+                    lastProgress = now
                 }
             }
-            throw IOException(context.getString(R.string.wgk_update_invalid_url))
-        } finally {
-            partial.delete()
+        } catch (e: ResumableDownload.InvalidUrlException) {
+            throw IOException(context.getString(R.string.wgk_update_invalid_url), e)
+        } catch (e: ResumableDownload.TooLargeException) {
+            throw IOException(context.getString(R.string.wgk_update_too_large), e)
+        } catch (e: ResumableDownload.InterruptedDownloadException) {
+            throw IOException(context.getString(R.string.wgk_update_incomplete), e)
         }
+        if (!partial.renameTo(destination)) throw IOException("Cannot save APK")
+        download.discard()
     }
 
     @Suppress("DEPRECATION")

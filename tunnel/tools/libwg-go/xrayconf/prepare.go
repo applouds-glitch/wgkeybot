@@ -96,6 +96,16 @@ func Prepare(body []byte, index int, opts Options) Result {
 		res.Error = err.Error()
 		return res
 	}
+	// A JSON object is not yet a subscription: an error page such as
+	// {"error":"maintenance"} with HTTP 200 would list as one nameless server,
+	// and the app would save it over its last good copy and never ask the
+	// spare address. So with no outbound in any config nothing is counted
+	// (count 0 is the app's "unusable"). One config with outbounds is enough,
+	// and the others stay in their places: the index is the app's.
+	if !anyOutbounds(configs) {
+		res.Error = "subscription has no outbounds in any config"
+		return res
+	}
 	res.Count = len(configs)
 	for _, c := range configs {
 		r, _ := getFold(c, "remarks")
@@ -555,6 +565,18 @@ func rewrite(cfg map[string]any, opts Options) ([]byte, error) {
 }
 
 // objectList reads m[key] as an array of objects; absent or null is empty.
+// anyOutbounds: at least one config carries a non-empty outbounds array.
+func anyOutbounds(configs []map[string]any) bool {
+	for _, c := range configs {
+		if v, ok := getFold(c, "outbounds"); ok {
+			if arr, ok := v.([]any); ok && len(arr) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func objectList(m map[string]any, key, what string) ([]map[string]any, error) {
 	v, ok := getFold(m, key)
 	if !ok || v == nil {

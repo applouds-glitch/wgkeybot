@@ -164,6 +164,15 @@ object XraySubscription {
     internal fun fallsBackToCopy(kind: Kind): Boolean = kind != Kind.DEVICE_LIMIT
 
     /**
+     * Whether the refresh button says a failure of [kind] when the server list
+     * is already on the screen. Only the device limit (the user's call,
+     * 2026-12-19): connects go on running on the saved copy, so a device that
+     * lost its slot kept an old list and was never told why. Any other failure
+     * leaves the list as good as it was and goes to the log only.
+     */
+    internal fun shownOverKnownList(kind: Kind): Boolean = kind == Kind.DEVICE_LIMIT
+
+    /**
      * The subscription at [url]: fetched now if the panel answers (and kept as
      * the last good copy), the last good copy otherwise when [orCached]. Blocking;
      * call it off the main thread. Throws [FetchException] when neither gives one.

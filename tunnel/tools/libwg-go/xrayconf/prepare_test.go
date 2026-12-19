@@ -220,7 +220,8 @@ func TestPrepareErrors(t *testing.T) {
 		{"array of non-objects", `[{"outbounds":[{"protocol":"freedom"}]}, "` + testUUID + `"]`, 0, "element 1 is not a JSON object"},
 		{"no outbounds", `{"inbounds":[]}`, 0, "no outbounds"},
 		{"empty outbounds", `{"outbounds":[]}`, 0, "no outbounds"},
-		{"outbounds not array", `{"outbounds":{"id":"` + testUUID + `"}}`, 0, "outbound list is not an array"},
+		{"outbounds not array", `{"outbounds":{"id":"` + testUUID + `"}}`, 0, "no outbounds"},
+		{"outbounds not array, next to a config", `[{"outbounds":{"id":"` + testUUID + `"}},{"outbounds":[{"protocol":"freedom"}]}]`, 0, "outbound list is not an array"},
 		{"only api outbound", `{"api":{"tag":"api"},"outbounds":[{"tag":"api","protocol":"freedom"}]}`, 0, "besides the API"},
 		{"index high", `[{"outbounds":[{"protocol":"freedom"}]}]`, 1, "index 1 is out of range: the subscription has 1 config(s)"},
 		{"index negative", `{"outbounds":[{"protocol":"freedom"}]}`, -1, "out of range"},
@@ -242,6 +243,26 @@ func TestPrepareErrors(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An answer that is JSON but no subscription must not be listed as a server:
+// the app saves whatever lists (count > 0) over its last good copy.
+func TestPrepareListsNoServerWithoutOutbounds(t *testing.T) {
+	for _, body := range []string{
+		`{"error":"maintenance"}`,
+		`[{"error":"maintenance"},{"outbounds":[]}]`,
+		`{"outbounds":{"x":1}}`,
+	} {
+		res := Prepare([]byte(body), -1, Options{})
+		if res.Count != 0 || len(res.Remarks) != 0 || res.Error == "" {
+			t.Errorf("%s: count %d, remarks %d, error %q; want nothing listed and an error", body, res.Count, len(res.Remarks), res.Error)
+		}
+	}
+	// One runnable config is enough, and the others keep their indexes.
+	res := Prepare([]byte(`[{"remarks":"a"},{"remarks":"b","outbounds":[{"protocol":"freedom"}]}]`), -1, Options{})
+	if res.Count != 2 || len(res.Remarks) != 2 || res.Remarks[1] != "b" {
+		t.Errorf("count %d, remarks %v; want both listed", res.Count, res.Remarks)
 	}
 }
 

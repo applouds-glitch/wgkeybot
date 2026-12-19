@@ -109,6 +109,12 @@ class XraySubscriptionTest {
     }
 
     @Test
+    fun `only the device limit is shown over a known server list`() {
+        assertTrue(XraySubscription.shownOverKnownList(Kind.DEVICE_LIMIT))
+        for (kind in Kind.entries - Kind.DEVICE_LIMIT) assertFalse(kind.name, XraySubscription.shownOverKnownList(kind))
+    }
+
+    @Test
     fun `every failure has its own text`() {
         assertEquals(Kind.entries.size, Kind.entries.map(XraySubscription::messageRes).toSet().size)
     }

@@ -105,6 +105,19 @@ class AuthStore private constructor(context: Context) {
     fun isBatteryPromptShown(): Boolean = prefs.getBoolean(KEY_BATTERY_PROMPT_SHOWN, false)
     fun setBatteryPromptShown() = prefs.edit().putBoolean(KEY_BATTERY_PROMPT_SHOWN, true).apply()
 
+    /** Whether the notification permission has already been asked for ([NotificationPromptPolicy]). */
+    fun isNotificationPromptShown(): Boolean = prefs.getBoolean(KEY_NOTIFICATION_PROMPT_SHOWN, false)
+    fun setNotificationPromptShown() = prefs.edit().putBoolean(KEY_NOTIFICATION_PROMPT_SHOWN, true).apply()
+
+    /** The reminder 3 days and 1 day before the subscription ends ([SubscriptionReminder]). */
+    fun isSubscriptionReminderEnabled(): Boolean = prefs.getBoolean(KEY_SUBSCRIPTION_REMINDER, true)
+    fun setSubscriptionReminderEnabled(enabled: Boolean) =
+        prefs.edit().putBoolean(KEY_SUBSCRIPTION_REMINDER, enabled).apply()
+
+    /** The key of the reminder the alarm is set for ([SubscriptionReminderPolicy.Reminder]); null without one. */
+    fun getScheduledReminder(): String? = prefs.getString(KEY_SCHEDULED_REMINDER, null)
+    fun setScheduledReminder(key: String?) = prefs.edit().putOrRemove(KEY_SCHEDULED_REMINDER, key).apply()
+
     fun clear() = prefs.edit().clear().apply()
 
     companion object {
@@ -119,6 +132,9 @@ class AuthStore private constructor(context: Context) {
         private const val KEY_THEME = "theme_mode"
         private const val KEY_SPLIT_WIZARD_SHOWN = "split_wizard_shown"
         private const val KEY_BATTERY_PROMPT_SHOWN = "battery_prompt_shown"
+        private const val KEY_NOTIFICATION_PROMPT_SHOWN = "notification_prompt_shown"
+        private const val KEY_SUBSCRIPTION_REMINDER = "subscription_reminder_enabled"
+        private const val KEY_SCHEDULED_REMINDER = "subscription_reminder_scheduled"
 
         @Volatile private var instance: AuthStore? = null
 

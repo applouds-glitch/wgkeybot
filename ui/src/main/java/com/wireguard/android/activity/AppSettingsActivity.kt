@@ -61,6 +61,7 @@ import com.wireguard.android.turn.RelayTransport
 import com.wireguard.android.updater.GithubReleases
 import com.wireguard.android.updater.UpdateActivity
 import com.wireguard.android.util.AuthStore
+import com.wireguard.android.util.SubscriptionReminder
 import com.wireguard.android.util.SubscriptionStatus
 import com.wireguard.android.util.ThemeMode
 import com.wireguard.android.util.applicationScope
@@ -136,6 +137,7 @@ class AppSettingsActivity : AppCompatActivity() {
         bindCredentialSource()
         bindVkAccount()
         bindAutoRefresh()
+        bindSubscriptionReminder()
         bindTheme()
         bindUpdateCheck()
         bindExpert()
@@ -523,6 +525,44 @@ class AppSettingsActivity : AppCompatActivity() {
                 renderTvSections()
             }
         }
+    }
+
+    private fun bindSubscriptionReminder() {
+        val row = binding.wgkSubReminderRow ?: return
+        row.wgkSwitchIcon.setImageResource(R.drawable.ic_event)
+        row.wgkSwitchLabel.setText(R.string.wgk_sub_reminder_label)
+        row.wgkSwitchRoot.setOnClickListener {
+            // With notifications off in the system the app's own switch changes
+            // nothing the user would see, so the tap leads to the one that does.
+            if (!SubscriptionReminder.canShow(this)) {
+                try {
+                    startActivity(SubscriptionReminder.systemSettingsIntent(this))
+                } catch (e: ActivityNotFoundException) {
+                    Log.w(TAG, "no notification settings screen", e)
+                }
+                return@setOnClickListener
+            }
+            val auth = AuthStore.getInstance(this)
+            auth.setSubscriptionReminderEnabled(!auth.isSubscriptionReminderEnabled())
+            SubscriptionReminder.sync(this)
+            renderSubscriptionReminder()
+        }
+    }
+
+    /** At every return to the screen: the system's switch may have been flipped meanwhile. */
+    private fun renderSubscriptionReminder() {
+        val row = binding.wgkSubReminderRow ?: return
+        val auth = AuthStore.getInstance(this)
+        // Without a date there is nothing to remind of.
+        val known = auth.hasAuth() &&
+            SubscriptionStatus.of(auth.getSubscriptionExpiresAt(), Instant.now()) !is SubscriptionStatus.Unknown
+        row.root.isVisible = known
+        binding.wgkSubReminderDivider?.isVisible = known
+        val canShow = SubscriptionReminder.canShow(this)
+        row.wgkSwitch.isChecked = canShow && auth.isSubscriptionReminderEnabled()
+        row.wgkSwitchValue.setText(
+            if (canShow) R.string.wgk_sub_reminder_desc else R.string.wgk_sub_reminder_blocked
+        )
     }
 
     // ── Appearance ─────────────────────────────────────────────────────────────
@@ -1197,6 +1237,7 @@ class AppSettingsActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        renderSubscriptionReminder()
         // The routing screen may have fetched or discarded rules while this one
         // was behind it, so the summary is re-read on every return, not bound once.
         if (Application.getTetherManager().isSupported) renderRoutingSummary()

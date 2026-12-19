@@ -20,7 +20,8 @@ package xrayreset
 // while a UDP NAT binding commonly lasts 30 s to 2 min without traffic. So
 // after a gap of at least freezeThreshold the sockets of Xray's system dialer
 // are closed the way a network change closes them (SetNetwork) and Xray dials
-// again at once. After a short gap nothing is done. (Happ on iOS restarts its
+// again at once. After a shorter one only the connections that prove dead are
+// closed (stall.go). (Happ on iOS restarts its
 // whole core on every sleep and wake, "pauseOnSleep"; we do less.)
 //
 // Clocks. Go's monotonic clock on Linux is CLOCK_MONOTONIC, which stops while
@@ -151,11 +152,13 @@ func StopFreezeDetector() {
 }
 
 // watchFreezes compares the wall clock at each tick with the previous tick's
-// and sweeps when the gap reaches freezeThreshold. before is the connection
+// and sweeps when the gap reaches freezeThreshold; from stallGap on it watches
+// the connections that are left (stall.go). before is the connection
 // generation at the previous tick: the conns that existed before the gap.
 func watchFreezes(stop <-chan struct{}, c freezeClock) {
 	prev := c.now()
 	before := connGen.Load()
+	var stalls stallWatch
 	for {
 		select {
 		case <-stop:
@@ -169,6 +172,11 @@ func watchFreezes(stop <-chan struct{}, c freezeClock) {
 		// counts from here.
 		if gap >= int64(freezeThreshold) {
 			freezeSweep(time.Duration(gap), before)
+		}
+		if gap >= int64(stallGap) {
+			stalls.begin(time.Duration(gap))
+		} else {
+			stalls.tick()
 		}
 		before = connGen.Load()
 		if c.handled != nil {

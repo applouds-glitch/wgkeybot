@@ -230,6 +230,8 @@ class Application : android.app.Application() {
             tetherManager.onNativeStopped(reason)
         }
         WidgetStateObserver(applicationContext).attach()
+        // Every start of the process, a boot's included: a reboot drops all alarms.
+        com.wireguard.android.util.SubscriptionReminder.sync(this)
         coroutineScope.launch(Dispatchers.IO) {
             backend = determineBackend()
             futureBackend.complete(backend!!)

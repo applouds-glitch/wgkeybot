@@ -528,6 +528,17 @@
     <string name="wgk_auto_refresh_disabled_cd">Config auto-refresh is off. Tap to turn it on</string>
     <string name="wgk_auto_refresh_enabled">Config auto-refresh every 12 hours enabled</string>
     <string name="wgk_auto_refresh_disabled">Config auto-refresh every 12 hours disabled</string>
+    <string name="wgk_sub_reminder_label">Subscription reminder</string>
+    <string name="wgk_sub_reminder_desc">3 days and 1 day before it ends</string>
+    <string name="wgk_sub_reminder_blocked">Notifications are off in the phone\'s settings. Tap to turn them on</string>
+    <string name="wgk_sub_reminder_channel">Subscription reminder</string>
+    <string name="wgk_sub_reminder_title_3_days">Your subscription ends in 3 days</string>
+    <string name="wgk_sub_reminder_title_tomorrow">Your subscription ends tomorrow</string>
+    <string name="wgk_sub_reminder_text">Your access works until %1$s. You can renew it in the bot.</string>
+    <string name="wgk_sub_reminder_text_unconfirmed">Your access works until %1$s. If you\'ve already renewed, refresh the configuration in the app.</string>
+    <string name="wgk_sub_reminder_renew">Renew</string>
+    <string name="wgk_notification_prompt_title">Notifications</string>
+    <string name="wgk_notification_prompt_message">WGKeyBot will tell you if the VPN connection is lost and remind you when your subscription is about to end. You can decline: it doesn\'t affect the VPN.</string>
     <string name="tv_keyboard_clear">Clear</string>
     <string name="wgk_tv_kb_paste">Paste</string>
     <string name="wgk_tv_kb_case">Letter case</string>
@@ -618,7 +629,7 @@
     <string name="wgk_update_old_apk">This APK is not newer than the installed version.</string>
     <string name="wgk_update_wrong_signature">The APK signature does not match the installed application.</string>
     <string name="wgk_update_too_large">The update exceeds the 256 MB size limit.</string>
-    <string name="wgk_update_incomplete">The APK download is empty or incomplete. Please retry.</string>
+    <string name="wgk_update_incomplete">The download was interrupted. Check your connection and tap Retry: it continues from where it stopped.</string>
     <string name="wgk_update_settings_unavailable">This device could not open the installation permission settings.</string>
     <string name="wgk_update_installer_unavailable">The Android installer could not be opened.</string>
     <string name="wgk_update_store_unavailable">Google Play could not be opened.</string>
@@ -835,4 +846,10 @@
     <string name="wgk_vless_whitelist_offer_title">A standard VPN does not get through here</string>
     <string name="wgk_vless_whitelist_offer_body">This network seems to let only whitelisted sites through. Connect through Whitelists?</string>
     <string name="wgk_vless_whitelist_offer_later">Not now</string>
+    <string name="wgk_net_signin_title">This network needs a sign-in</string>
+    <string name="wgk_net_signin_body">This network gives no internet access until you sign in or accept its terms. Open the sign-in page, then connect the VPN again.</string>
+    <string name="wgk_net_signin_open">Open sign-in page</string>
+    <string name="wgk_net_date_title">Wrong date on this device</string>
+    <string name="wgk_net_date_body">The date or time on this device is off, and the VPN may fail to connect. Open the date and time settings and turn on automatic time.</string>
+    <string name="wgk_net_date_open">Date settings</string>
 </resources>

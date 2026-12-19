@@ -402,6 +402,17 @@
     <string name="wgk_auto_refresh_disabled_cd">Автообновление конфигурации выключено. Нажмите, чтобы включить</string>
     <string name="wgk_auto_refresh_enabled">Автообновление конфига раз в 12 часов включено</string>
     <string name="wgk_auto_refresh_disabled">Автообновление конфига раз в 12 часов отключено</string>
+    <string name="wgk_sub_reminder_label">Напоминать о подписке</string>
+    <string name="wgk_sub_reminder_desc">За 3 дня и за день до окончания</string>
+    <string name="wgk_sub_reminder_blocked">Уведомления выключены в настройках телефона. Нажмите, чтобы включить</string>
+    <string name="wgk_sub_reminder_channel">Напоминание о подписке</string>
+    <string name="wgk_sub_reminder_title_3_days">Подписка заканчивается через 3 дня</string>
+    <string name="wgk_sub_reminder_title_tomorrow">Подписка заканчивается завтра</string>
+    <string name="wgk_sub_reminder_text">Доступ работает до %1$s. Продлить можно в боте.</string>
+    <string name="wgk_sub_reminder_text_unconfirmed">Доступ работает до %1$s. Если вы уже продлили подписку, обновите конфигурацию в приложении.</string>
+    <string name="wgk_sub_reminder_renew">Продлить</string>
+    <string name="wgk_notification_prompt_title">Уведомления</string>
+    <string name="wgk_notification_prompt_message">WGKeyBot сообщит, если VPN-соединение прервётся, и напомнит, когда подписка подходит к концу. Можно отказаться, на работу VPN это не влияет.</string>
     <string name="wgk_check_subscription_action">Проверить оплату</string>
     <string name="wgk_config_updated">Конфиг обновлён</string>
     <string name="wgk_config_up_to_date">Конфиг актуален</string>
@@ -626,7 +637,7 @@
     <string name="wgk_update_old_apk">Этот APK не новее установленной версии.</string>
     <string name="wgk_update_wrong_signature">Подпись APK несовместима с установленным приложением.</string>
     <string name="wgk_update_too_large">Размер обновления превышает ограничение 256 МБ.</string>
-    <string name="wgk_update_incomplete">APK не загрузился или загружен не полностью. Повторите попытку.</string>
+    <string name="wgk_update_incomplete">загрузка прервалась. Проверьте интернет и нажмите «Повторить»: она продолжится с того же места.</string>
     <string name="wgk_update_settings_unavailable">На этом устройстве не удалось открыть настройки разрешения на установку.</string>
     <string name="wgk_update_installer_unavailable">Не удалось открыть установщик Android.</string>
     <string name="wgk_update_store_unavailable">Не удалось открыть Google Play.</string>
@@ -833,4 +844,10 @@
     <string name="wgk_vless_whitelist_offer_title">Обычный VPN здесь не проходит</string>
     <string name="wgk_vless_whitelist_offer_body">Похоже, эта сеть пропускает только сайты из белого списка. Подключиться через «Белые списки»?</string>
     <string name="wgk_vless_whitelist_offer_later">Не сейчас</string>
+    <string name="wgk_net_signin_title">Требуется вход в сеть</string>
+    <string name="wgk_net_signin_body">Эта сеть не пускает в интернет, пока вы не войдёте или не примете её условия. Откройте страницу входа, а после входа снова подключите VPN.</string>
+    <string name="wgk_net_signin_open">Открыть страницу входа</string>
+    <string name="wgk_net_date_title">Неверная дата на устройстве</string>
+    <string name="wgk_net_date_body">Дата или время на устройстве отличаются от настоящих, и VPN может не подключаться. Откройте настройки даты и времени и включите автоматическое определение.</string>
+    <string name="wgk_net_date_open">Настройки даты</string>
 </resources>

@@ -35,6 +35,8 @@ package com.wireguard.android.turn
  *                (api_override_debug.go), not here
  *  - `icon`    — the launcher icon whatever the date: `newyear` or `standard`.
  *                Read by util.LauncherIcon, not here
+ *  - `netcheck` — what the check after a failed connect finds, with nothing
+ *                asked: `signin` or `date`. Read by util.NetworkCheck, not here
  *  - `xraysub`, `xrayfile`, `xrayidx`, `xrayua`, `xraymtu`, `xraydns`, `xrayv6`,
  *    `xrayprobe`, `xrayloglevel`, `xrayhwid`, `xrayroute`, `xrayfakedns` — VLESS (Xray-core,
  *                2026-12-11): `xraysub` (a Happ-style JSON subscription URL) or

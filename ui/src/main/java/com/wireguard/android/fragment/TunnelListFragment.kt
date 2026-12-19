@@ -50,6 +50,7 @@ import com.wireguard.android.util.AuthStore
 import com.wireguard.android.util.AutoRefreshPolicy
 import com.wireguard.android.util.SilentServerRefresh
 import com.wireguard.android.util.ErrorMessages
+import com.wireguard.android.util.NetworkCheck
 import com.wireguard.android.util.QuantityFormatter
 import com.wireguard.android.util.ScreenStateMonitor
 import com.wireguard.android.viewmodel.ConfigProxy
@@ -84,6 +85,7 @@ import com.wireguard.android.updater.UpdateActivity
 import com.wireguard.android.updater.UpdatePolicy
 import com.wireguard.android.activity.AppSettingsActivity
 import com.wireguard.android.activity.VkLoginActivity
+import com.wireguard.android.util.SubscriptionReminder
 import com.wireguard.android.util.SubscriptionStatus
 import com.wireguard.android.util.formatConfigLoadedAt
 import com.wireguard.android.util.formatSubscriptionDay
@@ -341,8 +343,77 @@ class TunnelListFragment : BaseFragment() {
      * connected with at once; the old one, or no answer, shows the failure then.
      */
     private fun onConnectFailed(e: Throwable) {
-        if (SilentServerRefresh.isServerSilent(e) && refreshAfterSilentServer(e)) return
-        showConnectError(e)
+        if (SilentServerRefresh.isServerSilent(e)) {
+            // The relays answered: the network and the clock are fine.
+            if (!refreshAfterSilentServer(e)) showConnectError(e)
+            return
+        }
+        lifecycleScope.launch {
+            // A Wi-Fi sign-in page or a wrong date: another way in, or the user's
+            // own VK account, would not help, so this comes before every offer.
+            val context = context?.applicationContext ?: return@launch
+            val network = Application.getTurnProxyManager().physicalNetwork
+            val found = withContext(Dispatchers.IO) { NetworkCheck.run(context, network) }
+            Log.i(TAG, "connect failure: network check: ${found.detail}, problem ${found.problem ?: "-"}")
+            // The user has started or stopped something while it was asked.
+            if (!isAdded || !connectIdle()) return@launch
+            val problem = found.problem
+            if (problem == null) {
+                showConnectError(e)
+                return@launch
+            }
+            // Not the relays' failure either (DnsOffer).
+            DnsOffer.forgetFailures(context)
+            showNetworkProblem(problem)
+        }
+    }
+
+    /**
+     * Nothing connecting and nothing up. The screen's own state is not asked:
+     * right after a failure it may not have settled yet.
+     */
+    private suspend fun connectIdle(): Boolean {
+        val tunnel = Application.getTunnelManager().getTunnels()
+            .firstOrNull { it.name == TunnelManager.PRIMARY_TUNNEL_NAME }
+        return tunnel != null && tunnel.state == Tunnel.State.DOWN && !vm.isConnecting && pendingTunnel == null
+    }
+
+    /** What [NetworkCheck] found, with the way to put it right. */
+    private fun showNetworkProblem(problem: NetworkCheck.Problem) {
+        val dialog = MaterialAlertDialogBuilder(requireContext()).setNegativeButton(android.R.string.cancel, null)
+        when (problem) {
+            NetworkCheck.Problem.SIGN_IN -> dialog
+                .setTitle(R.string.wgk_net_signin_title)
+                .setMessage(R.string.wgk_net_signin_body)
+                .setPositiveButton(R.string.wgk_net_signin_open) { _, _ ->
+                    // A browser asked for a plain-HTTP page gets the network's own;
+                    // a TV has no browser, and its network settings offer the sign-in.
+                    openFirst(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(NetworkCheck.SIGN_IN_PAGE)),
+                        Intent(Settings.ACTION_WIFI_SETTINGS),
+                    )
+                }
+            NetworkCheck.Problem.WRONG_DATE -> dialog
+                .setTitle(R.string.wgk_net_date_title)
+                .setMessage(R.string.wgk_net_date_body)
+                .setPositiveButton(R.string.wgk_net_date_open) { _, _ ->
+                    openFirst(Intent(Settings.ACTION_DATE_SETTINGS), Intent(Settings.ACTION_SETTINGS))
+                }
+        }
+        dialog.show()
+    }
+
+    /** Starts the first of [intents] the device has a screen for. */
+    private fun openFirst(vararg intents: Intent) {
+        val context = context ?: return
+        for (intent in intents) {
+            try {
+                context.startActivity(intent)
+                return
+            } catch (_: Exception) {
+                // No such screen here (ActivityNotFoundException, or a vendor's refusal): the next one.
+            }
+        }
     }
 
     /** Starts that fetch, if it is due; false if it is not, and the failure is shown as it is. */
@@ -371,12 +442,8 @@ class TunnelListFragment : BaseFragment() {
      * since, and the new config is the next connect's.
      */
     private suspend fun connectOnNewConfig() {
-        val tunnel = Application.getTunnelManager().getTunnels()
-            .firstOrNull { it.name == TunnelManager.PRIMARY_TUNNEL_NAME }
         val state = vm.uiState.value.state
-        val idle = tunnel != null && tunnel.state == Tunnel.State.DOWN && !vm.isConnecting &&
-            pendingTunnel == null && (state == TunnelState.Disconnected || state == TunnelState.Failed)
-        if (!idle) {
+        if (!connectIdle() || (state != TunnelState.Disconnected && state != TunnelState.Failed)) {
             showConfigUpdatedSnackbar()
             return
         }
@@ -1556,7 +1623,8 @@ class TunnelListFragment : BaseFragment() {
      *
      * [quiet]: a refresh of a list already on the screen, which stays as it is
      * on a failure: the failure goes to the log only, and the config's own
-     * snackbar is not covered by it.
+     * snackbar is not covered by it. Except the device limit
+     * ([XraySubscription.shownOverKnownList]).
      */
     private suspend fun fetchVlessServers(offer: XrayConnect.Plan, quiet: Boolean = false): Boolean {
         if (vlessLoading) return false
@@ -1574,7 +1642,7 @@ class TunnelListFragment : BaseFragment() {
             val kind = (e as? XraySubscription.FetchException)?.kind
             Log.i(TAG, "VLESS servers: the fetch failed (${kind ?: e.javaClass.simpleName})" +
                 if (quiet) "; the known list stays" else "")
-            if (isAdded && !quiet) showSnackbar(getString(
+            if (isAdded && (!quiet || (kind != null && XraySubscription.shownOverKnownList(kind)))) showSnackbar(getString(
                 if (kind == null || kind == XraySubscription.Kind.UNREACHABLE) R.string.wgk_vless_servers_load_failed
                 else XraySubscription.messageRes(kind)
             ))
@@ -1650,6 +1718,8 @@ class TunnelListFragment : BaseFragment() {
             auth.saveSubscriptionExpiresAt(resp.subscriptionExpiresAt)
             auth.saveSubscriptionUrl(resp.subscriptionUrl)
             auth.saveRefreshed()
+            // Here and not after the config: a renewal usually leaves that as it was.
+            context?.let { SubscriptionReminder.sync(it) }
             // The link with no saved copy (its last fetch failed): fetched again now.
             context?.let { XrayConnect.fetchIfMissingInBackground(it, "config from the API") }
 
@@ -1679,6 +1749,7 @@ class TunnelListFragment : BaseFragment() {
             AuthStore.getInstance(requireContext()).saveSubscriptionExpiresAt(
                 "1970-01-01T00:00:00Z"  // force expired
             )
+            SubscriptionReminder.sync(requireContext())
             refreshButtonState()
         } catch (e: ApiClient.UpgradeRequiredException) {
             showUpgradeRequired(e.downloadUrl)
@@ -1769,6 +1840,7 @@ class TunnelListFragment : BaseFragment() {
             ConnectionImport.saveSession(auth, it)
             vm.pendingAutoRefresh = false
         }
+        context?.let { SubscriptionReminder.sync(it) }
         // A new link: its subscription fetched now (XrayConnect.fetchIfMissing).
         context?.let { XrayConnect.fetchIfMissingInBackground(it, "config imported") }
         finishConfigUpdate(tunnel, reconnect = true, showFeedback = true)

@@ -442,3 +442,29 @@ func TestLateDialIsClosed(t *testing.T) {
 	}
 	c.Close()
 }
+
+// The stop of an instance closes what it left open, TCP and UDP, and refuses a
+// dial that began before it.
+func TestCloseAll(t *testing.T) {
+	freshNetwork(t)
+	d := Dialer{Inner: fakeDialer{tcpAddr: listenTCPHold(t)}}
+	tcp, udp := dialBoth(t, d)
+	gen := connGen.Load()
+	if n := CloseAll(); n != 2 {
+		t.Errorf("closed %d, want 2", n)
+	}
+	if !isClosed(t, tcp) || !isClosed(t, udp) {
+		t.Error("a socket dialed before the stop is still open after it")
+	}
+	if registerConn(tcp, gen) {
+		t.Error("a dial from before the stop was let out")
+	}
+	// The next session's sockets are its own.
+	tcp2, udp2 := dialBoth(t, d)
+	if isClosed(t, tcp2) || isClosed(t, udp2) {
+		t.Error("a socket dialed after the stop is closed")
+	}
+	if n := CloseAll(); n != 2 {
+		t.Errorf("second stop closed %d, want 2", n)
+	}
+}

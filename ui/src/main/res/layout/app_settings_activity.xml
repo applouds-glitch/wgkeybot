@@ -473,11 +473,34 @@
                         style="@style/Widget.WGKeyBot.InstrumentCard"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content">
-                        <include
-                            android:id="@+id/wgk_auto_refresh_row"
-                            layout="@layout/view_wgk_settings_switch_row"
+                        <LinearLayout
                             android:layout_width="match_parent"
-                            android:layout_height="wrap_content" />
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical">
+
+                            <include
+                                android:id="@+id/wgk_auto_refresh_row"
+                                layout="@layout/view_wgk_settings_switch_row"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content" />
+
+                            <!-- Only with a subscription date to remind of.
+                                 Phone layout only: a TV shows no reminders. -->
+                            <View
+                                android:id="@+id/wgk_sub_reminder_divider"
+                                android:layout_width="match_parent"
+                                android:layout_height="1dp"
+                                android:layout_marginStart="16dp"
+                                android:layout_marginEnd="16dp"
+                                android:background="@color/wgk_divider"
+                                android:visibility="gone" />
+
+                            <include
+                                android:id="@+id/wgk_sub_reminder_row"
+                                layout="@layout/view_wgk_settings_switch_row"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content" />
+                        </LinearLayout>
                     </com.google.android.material.card.MaterialCardView>
 
                     <!-- Appearance. This was an unlabelled icon in the connect

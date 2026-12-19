@@ -4,8 +4,10 @@
  */
 package com.wireguard.android.activity
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
@@ -45,6 +47,7 @@ import com.wireguard.android.util.BatteryPromptPolicy
 import com.wireguard.android.util.ConnectionImport
 import com.wireguard.android.util.ConnectionImportErrors
 import com.wireguard.android.util.AuthStore
+import com.wireguard.android.util.NotificationPromptPolicy
 import com.wireguard.android.util.ThemeMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +62,12 @@ class HomeActivity : BaseActivity(), FragmentManager.OnBackStackChangedListener 
 
     private val batteryOptLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
+
+    private val notificationLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    /** The battery question was asked since the app was last opened ([NotificationPromptPolicy]). */
+    private var batteryAskedNow = false
 
     private fun handleBackPressed() {
         val backStackEntries = supportFragmentManager.backStackEntryCount
@@ -107,7 +116,10 @@ class HomeActivity : BaseActivity(), FragmentManager.OnBackStackChangedListener 
                 Application.getTunnelStateTracker().uiState
                     .map { it.state }
                     .distinctUntilChanged()
-                    .collect { offerBatteryExemption(it) }
+                    .collect {
+                        offerBatteryExemption(it)
+                        offerNotifications(it)
+                    }
             }
         }
         // The gear's tint depends on the config (ConnectionMode.inEffect),
@@ -154,6 +166,13 @@ class HomeActivity : BaseActivity(), FragmentManager.OnBackStackChangedListener 
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Not in onResume: the system's battery dialog only pauses this screen,
+        // and the second question would come right behind it.
+        batteryAskedNow = false
+    }
+
     override fun onResume() {
         super.onResume()
         // The settings screen can flip the transport, and the gear carries that
@@ -185,6 +204,7 @@ class HomeActivity : BaseActivity(), FragmentManager.OnBackStackChangedListener 
         if (!BatteryPromptPolicy.shouldOffer(state, auth.isBatteryPromptShown(),
                 pm.isIgnoringBatteryOptimizations(packageName))) return
         auth.setBatteryPromptShown()
+        batteryAskedNow = true
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.wgk_battery_prompt_title)
             .setMessage(R.string.wgk_battery_prompt_message)
@@ -197,6 +217,28 @@ class HomeActivity : BaseActivity(), FragmentManager.OnBackStackChangedListener 
                     )
                 } catch (_: Exception) { }
             }
+            .setNegativeButton(R.string.wgk_battery_prompt_later, null)
+            .show()
+    }
+
+    /**
+     * Asks for the notification permission once ([NotificationPromptPolicy]),
+     * saying first what the notifications are. Marked shown as soon as ours is
+     * up, as with the battery question; the reminder's row in the settings leads
+     * to the system's switch later.
+     */
+    private fun offerNotifications(state: TunnelState) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val auth = AuthStore.getInstance(this)
+        val permission = Manifest.permission.POST_NOTIFICATIONS
+        val granted = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+        if (!NotificationPromptPolicy.shouldOffer(state, needsPermission = true, granted,
+                auth.isNotificationPromptShown(), batteryAskedNow)) return
+        auth.setNotificationPromptShown()
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.wgk_notification_prompt_title)
+            .setMessage(R.string.wgk_notification_prompt_message)
+            .setPositiveButton(R.string.wgk_battery_prompt_allow) { _, _ -> notificationLauncher.launch(permission) }
             .setNegativeButton(R.string.wgk_battery_prompt_later, null)
             .show()
     }

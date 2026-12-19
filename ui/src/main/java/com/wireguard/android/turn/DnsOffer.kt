@@ -89,6 +89,15 @@ object DnsOffer {
             .putLong(at, nowMs).putLong(net, network).apply()
     }
 
+    /**
+     * The connects that failed did so for a reason the relays have no part in
+     * (a Wi-Fi sign-in page, a wrong date: [com.wireguard.android.util.NetworkCheck]).
+     */
+    fun forgetFailures(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove(UDP_AT).remove(UDP_NET).remove(TCP_AT).remove(TCP_NET).apply()
+    }
+
     /** A TURN connect over this transport got through: its failure is history. */
     fun noteSuccess(context: Context, overTcp: Boolean) {
         val (at, net) = if (overTcp) TCP_AT to TCP_NET else UDP_AT to UDP_NET

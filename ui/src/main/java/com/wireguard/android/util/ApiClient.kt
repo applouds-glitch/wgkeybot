@@ -79,9 +79,10 @@ object ApiClient {
         )
     }
 
+    /** [dnsTunnel] false leaves the DNS tunnel out: its 45 s are more than a caller in a broadcast has. */
     @Throws(Exception::class)
-    fun getConfig(accessToken: String): ConfigResponse {
-        val json = request("/api/v1/config", accessToken = accessToken)
+    fun getConfig(accessToken: String, dnsTunnel: Boolean = true): ConfigResponse {
+        val json = request("/api/v1/config", accessToken = accessToken, dnsTunnel = dnsTunnel)
         return ConfigResponse(
             subscriptionExpiresAt = json.getString("subscription_expires_at"),
             config = json.getString("config").trim(),
@@ -134,7 +135,7 @@ object ApiClient {
      * user sees (ConnectionImportErrors) — with the others' failures added as
      * suppressed.
      */
-    private fun request(path: String, accessToken: String?): JSONObject {
+    private fun request(path: String, accessToken: String?, dnsTunnel: Boolean = true): JSONObject {
         val headers = buildMap {
             put("Accept", "application/json")
             put("X-App-Version", BuildConfig.VERSION_NAME.substringBefore("-"))
@@ -153,6 +154,7 @@ object ApiClient {
             if (ways.first() == ApiRoute.Way.DNS_TUNNEL) DnsTunnelFallback.DirectSkippedException() else null
         for (way in ways) {
             if (way == ApiRoute.Way.DNS_TUNNEL) {
+                if (!dnsTunnel) break
                 // Asked again, not reused: a connect may have taken the tunnel
                 // up during the direct requests' wait.
                 val tunnelUp = DnsTunnelFallback.ourTunnelUp()

@@ -204,7 +204,9 @@ class TunnelManager(
      * connect does. If the new server is refused or does not answer within the
      * connect's probe time, the previous one runs again and the choice goes
      * back: the user keeps a working tunnel rather than a broken one. Only if
-     * the previous one does not start again either does the tunnel go down.
+     * the previous one does not start again either does the tunnel go down —
+     * with the choice back as well. A disconnect during the switch leaves the
+     * new choice: the user made it, and nothing showed it wrong.
      */
     suspend fun switchXrayServer(name: String): ServerSwitch = withContext(Dispatchers.Main.immediate) {
         val tunnel = primaryTunnelOrNull() ?: return@withContext ServerSwitch.NotNow
@@ -268,7 +270,12 @@ class TunnelManager(
                 markXrayProven()
                 return ServerSwitch.KeptPrevious(context.getString(R.string.wgk_vless_switch_refused, name))
             }
-            GoBackend.XraySwitch.NOTHING_RUNS -> return downAfterSwitch(tunnel)
+            GoBackend.XraySwitch.NOTHING_RUNS -> {
+                // The next connect, from the tile or the widget too, must not go
+                // to the server that just took the tunnel down.
+                keepPrevious()
+                return downAfterSwitch(tunnel)
+            }
             GoBackend.XraySwitch.NOT_UP -> {
                 keepPrevious()
                 return ServerSwitch.NotNow
@@ -288,7 +295,15 @@ class TunnelManager(
                 ServerSwitch.Switched
             }
             XrayConnect.Probe.Aborted -> ServerSwitch.Aborted
-            XrayConnect.Probe.Down -> ServerSwitch.Down(context.getString(R.string.wgk_vless_switch_down))
+            // The tunnel went down under the probe (the VPN revoked, the service
+            // destroyed): the session is over, and nothing else ends it — the
+            // teardown that follows finds the tunnel down already and returns
+            // early. Left set, xraySession kept the protocol switch and the
+            // server row locked with no VPN up, until the next connect.
+            XrayConnect.Probe.Down -> {
+                keepPrevious()
+                downAfterSwitch(tunnel)
+            }
             is XrayConnect.Probe.Failed -> {
                 Log.w(TAG, "VLESS: nothing through \"$name\" within ${XrayConnect.PROBE_TIMEOUT_MS} ms " +
                     "(${probe.lastProblem}) — back to the previous server")
@@ -305,6 +320,7 @@ class TunnelManager(
                         R.string.wgk_vless_switch_no_answer, name, (XrayConnect.PROBE_TIMEOUT_MS / 1000).toInt(),
                     ))
                 } else {
+                    keepPrevious()
                     downAfterSwitch(tunnel)
                 }
             }
@@ -1044,7 +1060,14 @@ class TunnelManager(
             // → server). Same rules as the wait below — skipped on restore, a queued
             // stop ends it quietly, a failure takes the tunnel down and says why.
             if (newState == Tunnel.State.UP && shouldStartTurn && !restore && xray != null) {
-                val probe = withContext(Dispatchers.IO) {
+                // NonCancellable: the screen going away (a theme switch, Back on
+                // Android 11 and older) cancels this coroutine, and withContext
+                // then throws the probe's answer away although the request ran
+                // to its end. Nothing else proves a VLESS session — WireGuard has
+                // the watchdog's handshake, Xray's is synthetic — so a server
+                // that answered stayed at "Handshake…" for good. A stop still
+                // ends the probe (abortConnect).
+                val probe = withContext(NonCancellable + Dispatchers.IO) {
                     XrayConnect.probe(xray.knobs.probeUrl, { abortConnect }) { getBackend().getState(tunnel) == Tunnel.State.UP }
                 }
                 if (probe is XrayConnect.Probe.Ok) {
@@ -1181,6 +1204,19 @@ class TunnelManager(
                         get().stopService(Intent(get(), GoBackend.VpnService::class.java))
                 } catch (cleanupError: Throwable) {
                     Log.w(TAG, "Post-failure cleanup error: ${Log.getStackTraceString(cleanupError)}")
+                }
+            }
+            // Up but never proven, and this connect is over (cancelled after a
+            // probe that failed, or an error past the start): nobody is left to
+            // prove it or to take it down, so it goes down here rather than
+            // stand at "Handshake…" on a server that may be dead.
+            if (state == Tunnel.State.UP && xrayRun && !restore && throwable != null &&
+                newState == Tunnel.State.UP && !xrayProven) {
+                Log.w(TAG, "VLESS: the connect ended before the probe passed — bringing ${tunnel.name} down")
+                try {
+                    newState = withContext(Dispatchers.IO) { getBackend().setState(tunnel, Tunnel.State.DOWN, null) }
+                } catch (cleanupError: Throwable) {
+                    Log.w(TAG, "VLESS: teardown of the unproven session failed: ${cleanupError.javaClass.simpleName}")
                 }
             }
             // The Xray session ends with the tunnel: down after a stop, or never up
